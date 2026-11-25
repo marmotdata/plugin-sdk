@@ -113,25 +113,25 @@ func TestOpenRefusesSwappedBinary(t *testing.T) {
 	assert.Contains(t, err.Error(), "checksum")
 }
 
-func TestActionRoundTrip(t *testing.T) {
+func TestToolRoundTrip(t *testing.T) {
 	ctx := context.Background()
-	bin := Build(t, "testdata/actionplugin")
+	bin := Build(t, "testdata/toolplugin")
 	config := pluginsdk.RawConfig{"state_file": filepath.Join(t.TempDir(), "counter.json")}
 
 	meta, err := bin.Meta(ctx)
 	require.NoError(t, err)
-	assert.True(t, meta.SupportsActions, "Serve must detect the Actor")
-	require.Len(t, meta.Actions, 2)
-	assert.Equal(t, pluginsdk.ManifestDigest(meta.Actions), meta.ActionsDigest)
+	assert.True(t, meta.SupportsTools, "Serve must detect the Toolset")
+	require.Len(t, meta.Tools, 2)
+	assert.Equal(t, pluginsdk.ManifestDigest(meta.Tools), meta.ToolsDigest)
 
-	req := pluginsdk.ActionRequest{
-		Action:   "set_count",
+	req := pluginsdk.ToolRequest{
+		Tool:     "set_count",
 		Params:   map[string]any{"count": 7},
 		Identity: "user:alice",
 		Origin:   "task_run:1234",
 		DryRun:   false, // Serve sets it for a plan whatever the caller sent
 	}
-	plan, err := bin.PlanAction(ctx, config, req)
+	plan, err := bin.PlanTool(ctx, config, req)
 	require.NoError(t, err)
 	assert.Equal(t, "dry_run=true origin=task_run:1234 identity=user:alice", plan.Summary)
 	assert.JSONEq(t, "0", string(plan.Before))
@@ -139,74 +139,74 @@ func TestActionRoundTrip(t *testing.T) {
 	require.Equal(t, "0", plan.Precondition)
 
 	// Executing without the plan's precondition is refused by the SDK.
-	_, err = bin.ExecuteAction(ctx, config, req)
+	_, err = bin.ExecuteTool(ctx, config, req)
 	require.Error(t, err)
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 
 	// Asking execute for a dry run is refused rather than run for real.
 	dry := req
 	dry.Precondition, dry.DryRun = plan.Precondition, true
-	_, err = bin.ExecuteAction(ctx, config, dry)
+	_, err = bin.ExecuteTool(ctx, config, dry)
 	require.Error(t, err)
 
 	req.Precondition = plan.Precondition
-	result, err := bin.ExecuteAction(ctx, config, req)
+	result, err := bin.ExecuteTool(ctx, config, req)
 	require.NoError(t, err)
 	assert.Equal(t, "dry_run=false origin=task_run:1234 identity=user:alice", result.Summary)
 	require.NotNil(t, result.Undo)
-	assert.Equal(t, "set_count", result.Undo.Action)
+	assert.Equal(t, "set_count", result.Undo.Tool)
 	assert.Equal(t, map[string]any{"count": float64(0)}, result.Undo.Params)
 	assert.Empty(t, result.Undo.Origin, "whoever undoes it stamps their own origin")
 
 	// The same precondition again is stale: the state moved on.
-	_, err = bin.ExecuteAction(ctx, config, req)
+	_, err = bin.ExecuteTool(ctx, config, req)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "changed since it was planned")
 
-	// An undo returned for an action not declared reversible is dropped.
-	nudge := pluginsdk.ActionRequest{Action: "nudge", Identity: "user:alice", Origin: "task_run:1234", Precondition: "1"}
-	result, err = bin.ExecuteAction(ctx, config, nudge)
+	// An undo returned for a tool not declared reversible is dropped.
+	nudge := pluginsdk.ToolRequest{Tool: "nudge", Identity: "user:alice", Origin: "task_run:1234", Precondition: "1"}
+	result, err = bin.ExecuteTool(ctx, config, nudge)
 	require.NoError(t, err)
 	assert.Nil(t, result.Undo)
 	assert.NotEmpty(t, result.Warnings)
 }
 
-func TestActionRequestsAreCheckedBeforeThePlugin(t *testing.T) {
+func TestToolRequestsAreCheckedBeforeThePlugin(t *testing.T) {
 	ctx := context.Background()
-	bin := Build(t, "testdata/actionplugin")
+	bin := Build(t, "testdata/toolplugin")
 	config := pluginsdk.RawConfig{"state_file": filepath.Join(t.TempDir(), "counter.json")}
-	base := pluginsdk.ActionRequest{Action: "set_count", Params: map[string]any{"count": 1}, Identity: "user:alice", Origin: "task_run:1"}
+	base := pluginsdk.ToolRequest{Tool: "set_count", Params: map[string]any{"count": 1}, Identity: "user:alice", Origin: "task_run:1"}
 
-	cases := map[string]func(r *pluginsdk.ActionRequest){
-		"unknown action":   func(r *pluginsdk.ActionRequest) { r.Action = "delete_everything" },
-		"out of bounds":    func(r *pluginsdk.ActionRequest) { r.Params = map[string]any{"count": 11} },
-		"unknown param":    func(r *pluginsdk.ActionRequest) { r.Params = map[string]any{"count": 1, "shell": "rm"} },
-		"missing param":    func(r *pluginsdk.ActionRequest) { r.Params = nil },
-		"no origin":        func(r *pluginsdk.ActionRequest) { r.Origin = "" },
-		"no identity":      func(r *pluginsdk.ActionRequest) { r.Identity = "" },
-		"header injection": func(r *pluginsdk.ActionRequest) { r.Origin = "task_run:1\r\nX-Evil: 1" },
+	cases := map[string]func(r *pluginsdk.ToolRequest){
+		"unknown tool":     func(r *pluginsdk.ToolRequest) { r.Tool = "delete_everything" },
+		"out of bounds":    func(r *pluginsdk.ToolRequest) { r.Params = map[string]any{"count": 11} },
+		"unknown param":    func(r *pluginsdk.ToolRequest) { r.Params = map[string]any{"count": 1, "shell": "rm"} },
+		"missing param":    func(r *pluginsdk.ToolRequest) { r.Params = nil },
+		"no origin":        func(r *pluginsdk.ToolRequest) { r.Origin = "" },
+		"no identity":      func(r *pluginsdk.ToolRequest) { r.Identity = "" },
+		"header injection": func(r *pluginsdk.ToolRequest) { r.Origin = "task_run:1\r\nX-Evil: 1" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
 			req := base
 			mutate(&req)
-			_, err := bin.PlanAction(ctx, config, req)
+			_, err := bin.PlanTool(ctx, config, req)
 			require.Error(t, err)
 			assert.Equal(t, codes.InvalidArgument, status.Code(err))
 		})
 	}
 }
 
-func TestActionsUnsupported(t *testing.T) {
+func TestToolsUnsupported(t *testing.T) {
 	ctx := context.Background()
 	bin := Build(t, "testdata/echoplugin")
 
 	meta, err := bin.Meta(ctx)
 	require.NoError(t, err)
-	assert.False(t, meta.SupportsActions)
-	assert.Empty(t, meta.ActionsDigest)
+	assert.False(t, meta.SupportsTools)
+	assert.Empty(t, meta.ToolsDigest)
 
-	_, err = bin.PlanAction(ctx, pluginsdk.RawConfig{"name": "orders"}, pluginsdk.ActionRequest{Action: "x", Identity: "u", Origin: "o"})
+	_, err = bin.PlanTool(ctx, pluginsdk.RawConfig{"name": "orders"}, pluginsdk.ToolRequest{Tool: "x", Identity: "u", Origin: "o"})
 	require.Error(t, err)
 	assert.Equal(t, codes.Unimplemented, status.Code(err))
 }

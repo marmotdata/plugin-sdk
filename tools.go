@@ -15,63 +15,65 @@ import (
 	"unicode/utf8"
 )
 
-// Actor is an optional Source extension for plugins that change the systems
-// they catalogue rather than only read them. Actions are typed and
-// allow-listed: the manifest Actions returns is the whole of what the plugin
-// can do, a caller only picks one and fills its declared parameters, and
-// there is never a free-form command.
+// Toolset is an optional Source extension for plugins that let Marmot tasks
+// read and change the systems they catalogue. Tools are what a task may do
+// through the plugin, and only a task run may ask for one: every request
+// names its run in Origin. Tools are typed and allow-listed: the manifest
+// Tools returns is the whole of what the plugin can do, a caller only
+// picks one and fills its declared parameters, and there is never a
+// free-form command.
 //
-// Actions runs once, when Serve starts, and must return the same manifest on
+// Tools runs once, when Serve starts, and must return the same manifest on
 // every call: hosts pin it by ManifestDigest, so a manifest that varied with
 // config or time would never match what was approved.
 //
-// PlanAction is a dry run and must have no side effects for any input: hosts
+// PlanTool is a dry run and must have no side effects for any input: hosts
 // plan before deciding whether the caller may act at all. It returns what
 // would change and a Precondition naming the exact state it looked at.
-// ExecuteAction must refuse when that state has moved on, so what runs is
+// ExecuteTool must refuse when that state has moved on, so what runs is
 // what was previewed.
 //
 // Serve checks every request against the manifest (ValidateParams, the
 // origin and identity stamps, a precondition on execute) before either
 // method sees it, so a plugin cannot forget to. Plugins whose Source
-// implements Actor are surfaced via Meta.SupportsActions.
-type Actor interface {
-	Actions() []ActionSpec
-	PlanAction(ctx context.Context, config RawConfig, req ActionRequest) (*ActionPlan, error)
-	ExecuteAction(ctx context.Context, config RawConfig, req ActionRequest) (*ActionResult, error)
+// implements Toolset are surfaced via Meta.SupportsTools.
+type Toolset interface {
+	Tools() []ToolSpec
+	PlanTool(ctx context.Context, config RawConfig, req ToolRequest) (*ToolPlan, error)
+	ExecuteTool(ctx context.Context, config RawConfig, req ToolRequest) (*ToolResult, error)
 }
 
-// TargetKind names the kind of object an action changes, as
+// TargetKind names the kind of object a tool changes, as
 // "<technology>/<kind>" in lower case, such as "kubernetes/deployment", so
-// policy can scope actions by what they touch without knowing the plugin.
+// policy can scope tools by what they touch without knowing the plugin.
 type TargetKind string
 
-// Reversibility says whether an action's effect can be taken back.
+// Reversibility says whether a tool's effect can be taken back.
 type Reversibility string
 
 const (
-	// ReversibilityReversible actions have an Inverse that restores the
-	// previous state, and ExecuteAction returns it filled in as Undo.
+	// ReversibilityReversible tools have an Inverse that restores the
+	// previous state, and ExecuteTool returns it filled in as Undo.
 	ReversibilityReversible Reversibility = "reversible"
-	// ReversibilitySelfHealing actions disturb a system that returns to
+	// ReversibilitySelfHealing tools disturb a system that returns to
 	// the same steady state by itself, such as restarting a workload.
 	ReversibilitySelfHealing Reversibility = "self_healing"
-	// ReversibilityIrreversible actions cannot be undone.
+	// ReversibilityIrreversible tools cannot be undone.
 	ReversibilityIrreversible Reversibility = "irreversible"
-	// ReversibilityReadOnly actions change nothing: they read the system
-	// and return what they saw in ActionResult.Output. They are always
+	// ReversibilityReadOnly tools change nothing: they read the system
+	// and return what they saw in ToolResult.Output. They are always
 	// RiskRead, and the two are valid only together, so a host gating on
 	// either cannot be told one thing by the risk and another by the
 	// reversibility.
 	ReversibilityReadOnly Reversibility = "read_only"
 )
 
-// RiskTier ranks how much harm an action can do, for policy to gate on.
+// RiskTier ranks how much harm a tool can do, for policy to gate on.
 type RiskTier int
 
 const (
-	// RiskRead changes nothing. A read action has no plan and needs no
-	// precondition: ExecuteAction is the read, and its output is capped at
+	// RiskRead changes nothing. A read tool has no plan and needs no
+	// precondition: ExecuteTool is the read, and its output is capped at
 	// MaxReadOutputBytes.
 	RiskRead RiskTier = 0
 	// RiskBounded is reversible and limited in effect.
@@ -83,7 +85,7 @@ const (
 	RiskDestructive RiskTier = 3
 )
 
-// ParamType is the type of one action parameter. There is deliberately no
+// ParamType is the type of one tool parameter. There is deliberately no
 // object, list or free text type: every value is a scalar the manifest bounds.
 type ParamType string
 
@@ -94,7 +96,7 @@ const (
 	ParamEnum   ParamType = "enum"
 	// ParamEnumList and ParamStringList are lists of distinct values, for
 	// trigger parameters only, such as the kinds or namespaces a trigger
-	// watches. Actions take scalars alone, so an action's parameters
+	// watches. Tools take scalars alone, so a tool's parameters
 	// never grow into a batch. A list takes MaxItems, and its elements
 	// the bounds of the matching scalar type.
 	ParamEnumList   ParamType = "enum_list"
@@ -104,12 +106,12 @@ const (
 // MaxListParamItems caps every list parameter, whatever its MaxItems.
 const MaxListParamItems = 64
 
-// MaxReadOutputBytes caps the JSON encoding of a read action's result.
+// MaxReadOutputBytes caps the JSON encoding of a read tool's result.
 // Serve refuses a larger one rather than truncate it, so a read cannot
 // flood the host and a host never mistakes a cut-off answer for a whole one.
 const MaxReadOutputBytes = 256 << 10
 
-// MaxStringParamLength caps every string action parameter, whatever its
+// MaxStringParamLength caps every string tool parameter, whatever its
 // MaxLength, so no parameter can carry a payload.
 const MaxStringParamLength = 1024
 
@@ -117,30 +119,30 @@ const MaxStringParamLength = 1024
 // hold an expression the runner's operator wrote, such as a CEL condition.
 const MaxTriggerStringParamLength = 4096
 
-// ActionSpec declares one action. Every field is part of the manifest digest,
+// ToolSpec declares one tool. Every field is part of the manifest digest,
 // so a field added here must be omitempty or every existing digest changes.
-type ActionSpec struct {
-	// Name is the action's identifier, snake_case, such as "scale".
+type ToolSpec struct {
+	// Name is the tool's identifier, snake_case, such as "scale".
 	Name string `json:"name"`
-	// Version is bumped whenever the action's meaning changes, so a policy
+	// Version is bumped whenever the tool's meaning changes, so a policy
 	// written against one version does not silently cover the next.
 	Version     int    `json:"version"`
 	Title       string `json:"title"`
 	Description string `json:"description"`
-	// Targets lists every kind of object the action can change.
+	// Targets lists every kind of object the tool can change.
 	Targets       []TargetKind  `json:"targets"`
-	Params        []ActionParam `json:"params,omitempty"`
+	Params        []ToolParam   `json:"params,omitempty"`
 	Reversibility Reversibility `json:"reversibility"`
 	Risk          RiskTier      `json:"risk"`
-	// Inverse names the action that undoes this one, and is set exactly
+	// Inverse names the tool that undoes this one, and is set exactly
 	// when Reversibility is ReversibilityReversible.
 	Inverse string `json:"inverse,omitempty"`
 }
 
-// ActionParam declares one typed, bounded parameter. An int needs Min and
+// ToolParam declares one typed, bounded parameter. An int needs Min and
 // Max, a string needs MaxLength and may set Pattern, which must match the
 // whole value, and an enum needs Enum.
-type ActionParam struct {
+type ToolParam struct {
 	Name        string    `json:"name"`
 	Description string    `json:"description"`
 	Type        ParamType `json:"type"`
@@ -154,32 +156,33 @@ type ActionParam struct {
 	MaxItems int `json:"max_items,omitempty"`
 }
 
-// ActionRequest asks a plugin to plan or execute one action.
-type ActionRequest struct {
-	Action string         `json:"action"`
+// ToolRequest asks a plugin to plan or execute one tool.
+type ToolRequest struct {
+	Tool   string         `json:"tool"`
 	Params map[string]any `json:"params,omitempty"`
 	// Identity is the acting principal's audit subject, such as
 	// "user:alice@example.com".
 	Identity string `json:"identity"`
-	// Origin is what asked for the action, such as "task_run:<uuid>". The
-	// plugin stamps it on every change and call it makes, so a change in
-	// the target system can be traced back to the run that made it.
+	// Origin is the task run that asked for the tool, as
+	// TaskRunOrigin followed by the run's id, such as "task_run:<uuid>".
+	// The plugin stamps it on every change and call it makes, so a change
+	// in the target system can be traced back to the run that made it.
 	Origin string `json:"origin"`
-	// Precondition is the token from the ActionPlan being executed.
-	// ExecuteAction refuses to run without one, and the plugin refuses
+	// Precondition is the token from the ToolPlan being executed.
+	// ExecuteTool refuses to run without one, and the plugin refuses
 	// when the target's state no longer matches it.
 	Precondition string `json:"precondition,omitempty"`
-	// DryRun is set by Serve: true for PlanAction and false for
-	// ExecuteAction, whatever the caller sent, so a plugin sharing code
-	// between the two can branch on it. ExecuteAction refuses a request
+	// DryRun is set by Serve: true for PlanTool and false for
+	// ExecuteTool, whatever the caller sent, so a plugin sharing code
+	// between the two can branch on it. ExecuteTool refuses a request
 	// that asks for a dry run rather than quietly running it for real.
 	DryRun bool `json:"dry_run,omitempty"`
 }
 
-// ActionPlan is what an action would do. Before and After hold only the
+// ToolPlan is what a tool would do. Before and After hold only the
 // fields that change, Diff renders the same change for people, and
 // Precondition binds a later execution to the state this plan looked at.
-type ActionPlan struct {
+type ToolPlan struct {
 	// Target identifies the object, such as "deployment/payments/api".
 	Target     string          `json:"target"`
 	TargetKind TargetKind      `json:"target_kind"`
@@ -192,19 +195,19 @@ type ActionPlan struct {
 	Warnings     []string `json:"warnings,omitempty"`
 }
 
-// ActionResult is what an executed action did. Undo is the inverse action
-// with its parameters filled in, ready to plan, or nil when the action is not
+// ToolResult is what an executed tool did. Undo is the inverse tool
+// with its parameters filled in, ready to plan, or nil when the tool is not
 // reversible; it carries no identity, origin or precondition, which whoever
 // undoes it supplies.
-type ActionResult struct {
+type ToolResult struct {
 	Target     string          `json:"target"`
 	TargetKind TargetKind      `json:"target_kind"`
 	Summary    string          `json:"summary"`
 	Before     json.RawMessage `json:"before,omitempty"`
 	After      json.RawMessage `json:"after,omitempty"`
-	Undo       *ActionRequest  `json:"undo,omitempty"`
+	Undo       *ToolRequest    `json:"undo,omitempty"`
 	Warnings   []string        `json:"warnings,omitempty"`
-	// Output is a read action's answer as JSON, and empty for any other.
+	// Output is a read tool's answer as JSON, and empty for any other.
 	Output json.RawMessage `json:"output,omitempty"`
 	// Untrusted says Output carries text that people or programs in the
 	// target system can write, such as log lines or event messages. A host
@@ -213,25 +216,25 @@ type ActionResult struct {
 }
 
 // StringParam returns a string or enum parameter, or "" when it is absent.
-func (r ActionRequest) StringParam(name string) string {
+func (r ToolRequest) StringParam(name string) string {
 	s, _ := r.Params[name].(string)
 	return s
 }
 
 // IntParam returns an int parameter and whether it was set.
-func (r ActionRequest) IntParam(name string) (int64, bool) {
+func (r ToolRequest) IntParam(name string) (int64, bool) {
 	n, err := toInt(r.Params[name])
 	return n, err == nil
 }
 
 // BoolParam returns a bool parameter, or false when it is absent.
-func (r ActionRequest) BoolParam(name string) bool {
+func (r ToolRequest) BoolParam(name string) bool {
 	b, _ := r.Params[name].(bool)
 	return b
 }
 
 var (
-	// identifierPattern is the shape of action and parameter names: they
+	// identifierPattern is the shape of tool and parameter names: they
 	// end up in policy files, audit logs and annotations.
 	identifierPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 	targetKindPattern = regexp.MustCompile(`^[a-z0-9]+/[a-z0-9]+$`)
@@ -240,45 +243,45 @@ var (
 // maxStampLength bounds Identity, Origin and Precondition.
 const maxStampLength = 256
 
-// ReadOnly reports whether the action only reads.
-func (s ActionSpec) ReadOnly() bool {
+// ReadOnly reports whether the tool only reads.
+func (s ToolSpec) ReadOnly() bool {
 	return s.Reversibility == ReversibilityReadOnly && s.Risk == RiskRead
 }
 
-// ValidateManifest checks a plugin's action manifest: unique, well-formed
+// ValidateManifest checks a plugin's tool manifest: unique, well-formed
 // names, valid reversibility and risk, an inverse exactly for reversible
-// actions that names an action in the same manifest, risk 0 exactly for
-// read_only actions, and every parameter a typed, bounded scalar. Serve
+// tools that names a tool in the same manifest, risk 0 exactly for
+// read_only tools, and every parameter a typed, bounded scalar. Serve
 // refuses to start a plugin whose manifest fails.
-func ValidateManifest(specs []ActionSpec) error {
+func ValidateManifest(specs []ToolSpec) error {
 	names := make(map[string]bool, len(specs))
 	for _, spec := range specs {
 		if !identifierPattern.MatchString(spec.Name) {
-			return fmt.Errorf("action name %q must be snake_case, at most 63 characters", spec.Name)
+			return fmt.Errorf("tool name %q must be snake_case, at most 63 characters", spec.Name)
 		}
 		if names[spec.Name] {
-			return fmt.Errorf("action %q is declared twice", spec.Name)
+			return fmt.Errorf("tool %q is declared twice", spec.Name)
 		}
 		names[spec.Name] = true
 	}
 
 	for _, spec := range specs {
 		if err := validateSpec(spec, names); err != nil {
-			return fmt.Errorf("action %q: %w", spec.Name, err)
+			return fmt.Errorf("tool %q: %w", spec.Name, err)
 		}
 	}
 	// An inverse that only reads would leave the change in place while
 	// reporting it undone.
 	for _, spec := range specs {
-		i := slices.IndexFunc(specs, func(s ActionSpec) bool { return s.Name == spec.Inverse })
+		i := slices.IndexFunc(specs, func(s ToolSpec) bool { return s.Name == spec.Inverse })
 		if spec.Inverse != "" && i >= 0 && specs[i].ReadOnly() {
-			return fmt.Errorf("action %q: its inverse %q only reads", spec.Name, spec.Inverse)
+			return fmt.Errorf("tool %q: its inverse %q only reads", spec.Name, spec.Inverse)
 		}
 	}
 	return nil
 }
 
-func validateSpec(spec ActionSpec, names map[string]bool) error {
+func validateSpec(spec ToolSpec, names map[string]bool) error {
 	if spec.Version < 1 {
 		return fmt.Errorf("version must be at least 1")
 	}
@@ -305,22 +308,22 @@ func validateSpec(spec ActionSpec, names map[string]bool) error {
 	switch spec.Reversibility {
 	case ReversibilityReadOnly:
 		if spec.Inverse != "" {
-			return fmt.Errorf("a read action changes nothing, so it has no inverse")
+			return fmt.Errorf("a read tool changes nothing, so it has no inverse")
 		}
 	case ReversibilityReversible:
 		if spec.Inverse == "" {
-			return fmt.Errorf("a reversible action must name its inverse")
+			return fmt.Errorf("a reversible tool must name its inverse")
 		}
 		if !names[spec.Inverse] {
 			return fmt.Errorf("inverse %q is not in the manifest", spec.Inverse)
 		}
 	case ReversibilitySelfHealing, ReversibilityIrreversible:
 		if spec.Inverse != "" {
-			return fmt.Errorf("only a reversible action has an inverse")
+			return fmt.Errorf("only a reversible tool has an inverse")
 		}
 		// Something that cannot be taken back is never the lowest tier.
 		if spec.Reversibility == ReversibilityIrreversible && spec.Risk < RiskCostly {
-			return fmt.Errorf("an irreversible action must be risk 2 or higher")
+			return fmt.Errorf("an irreversible tool must be risk 2 or higher")
 		}
 	default:
 		return fmt.Errorf("reversibility %q is not one of reversible, self_healing, irreversible, read_only", spec.Reversibility)
@@ -332,11 +335,11 @@ func validateSpec(spec ActionSpec, names map[string]bool) error {
 // MaxTriggerStringParamLength, are allowed only when trigger is set: a
 // trigger's parameters come from the runner's own policy, never from
 // Marmot, and one may carry an expression the operator wrote.
-func validateParamSpecs(params []ActionParam, trigger bool) error {
+func validateParamSpecs(params []ToolParam, trigger bool) error {
 	seen := make(map[string]bool, len(params))
 	for _, p := range params {
 		if !trigger && (p.Type == ParamEnumList || p.Type == ParamStringList) {
-			return fmt.Errorf("parameter %q: an action takes scalar parameters only", p.Name)
+			return fmt.Errorf("parameter %q: a tool takes scalar parameters only", p.Name)
 		}
 		if !trigger && p.MaxLength > MaxStringParamLength {
 			return fmt.Errorf("parameter %q: max_length must be between 1 and %d", p.Name, MaxStringParamLength)
@@ -355,7 +358,7 @@ func validateParamSpecs(params []ActionParam, trigger bool) error {
 	return nil
 }
 
-func validateParamSpec(p ActionParam) error {
+func validateParamSpec(p ToolParam) error {
 	if p.Description == "" {
 		return fmt.Errorf("description is required")
 	}
@@ -434,18 +437,18 @@ func validateParamSpec(p ActionParam) error {
 // maxSafeInt is the largest integer a float64 holds exactly.
 const maxSafeInt = 1<<53 - 1
 
-// ValidateParams checks params against an action's declared parameters:
+// ValidateParams checks params against a tool's declared parameters:
 // every required one present, nothing undeclared, each value of its declared
 // type and within its bounds. Hosts call it before asking for a plan and
 // Serve calls it again in the plugin, so neither side trusts the other.
-func ValidateParams(spec ActionSpec, params map[string]any) error {
+func ValidateParams(spec ToolSpec, params map[string]any) error {
 	return validateParams(spec.Name, spec.Params, params)
 }
 
-func validateParams(owner string, specs []ActionParam, params map[string]any) error {
+func validateParams(owner string, specs []ToolParam, params map[string]any) error {
 	var errs []ValidationError
 
-	declared := make(map[string]ActionParam, len(specs))
+	declared := make(map[string]ToolParam, len(specs))
 	for _, p := range specs {
 		declared[p.Name] = p
 	}
@@ -480,7 +483,7 @@ func validateParams(owner string, specs []ActionParam, params map[string]any) er
 	return nil
 }
 
-func checkParam(p ActionParam, v any) error {
+func checkParam(p ToolParam, v any) error {
 	switch p.Type {
 	case ParamEnumList, ParamStringList:
 		items, ok := listItems(v)
@@ -592,11 +595,11 @@ func toInt(v any) (int64, error) {
 
 // normalizeParams rewrites ints to int64 after ValidateParams has passed, so
 // a plugin sees one type whatever decoder the host used.
-func normalizeParams(spec ActionSpec, params map[string]any) map[string]any {
+func normalizeParams(spec ToolSpec, params map[string]any) map[string]any {
 	return normalize(spec.Params, params)
 }
 
-func normalize(specs []ActionParam, params map[string]any) map[string]any {
+func normalize(specs []ToolParam, params map[string]any) map[string]any {
 	out := make(map[string]any, len(params))
 	for _, p := range specs {
 		v, ok := params[p.Name]
@@ -644,16 +647,20 @@ func checkStamp(field, v string, required bool) error {
 	return nil
 }
 
-// CheckActionRequest is everything Serve checks before a plugin sees a
-// request: the action is in the manifest, its parameters validate, and it
-// carries an identity and origin. Executing a write also needs a
+// TaskRunOrigin prefixes the Origin of every tool request: tools are
+// only ever asked for by a task run.
+const TaskRunOrigin = "task_run:"
+
+// CheckToolRequest is everything Serve checks before a plugin sees a
+// request: the tool is in the manifest, its parameters validate, and it
+// carries an identity and a task run origin. Executing a write also needs a
 // precondition and must not ask for a dry run. A read is never planned,
 // since it has nothing to preview, and needs no precondition, since it
 // changes no state that one could bind. Hosts can call it to refuse early.
-func CheckActionRequest(specs []ActionSpec, req ActionRequest, execute bool) (ActionSpec, error) {
-	i := slices.IndexFunc(specs, func(s ActionSpec) bool { return s.Name == req.Action })
+func CheckToolRequest(specs []ToolSpec, req ToolRequest, execute bool) (ToolSpec, error) {
+	i := slices.IndexFunc(specs, func(s ToolSpec) bool { return s.Name == req.Tool })
 	if i < 0 {
-		return ActionSpec{}, fmt.Errorf("action %q is not in the plugin's manifest", req.Action)
+		return ToolSpec{}, fmt.Errorf("tool %q is not in the plugin's manifest", req.Tool)
 	}
 	spec := specs[i]
 
@@ -663,6 +670,9 @@ func CheckActionRequest(specs []ActionSpec, req ActionRequest, execute bool) (Ac
 	if err := checkStamp("origin", req.Origin, true); err != nil {
 		return spec, err
 	}
+	if !strings.HasPrefix(req.Origin, TaskRunOrigin) || len(req.Origin) == len(TaskRunOrigin) {
+		return spec, fmt.Errorf("origin %q is not a task run: tools are only run by tasks, as %s<id>", req.Origin, TaskRunOrigin)
+	}
 	if !execute && spec.ReadOnly() {
 		return spec, fmt.Errorf("%s only reads: execute it directly, there is nothing to plan", spec.Name)
 	}
@@ -670,7 +680,7 @@ func CheckActionRequest(specs []ActionSpec, req ActionRequest, execute bool) (Ac
 		return spec, err
 	}
 	if execute && req.DryRun {
-		return spec, fmt.Errorf("execute was asked for a dry run: plan the action instead")
+		return spec, fmt.Errorf("execute was asked for a dry run: plan the tool instead")
 	}
 	if err := ValidateParams(spec, req.Params); err != nil {
 		return spec, fmt.Errorf("parameters of %s: %w", spec.Name, err)
@@ -678,25 +688,25 @@ func CheckActionRequest(specs []ActionSpec, req ActionRequest, execute bool) (Ac
 	return spec, nil
 }
 
-// checkUndo vets the Undo a plugin returned, after the action has already
+// checkUndo vets the Undo a plugin returned, after the tool has already
 // run. A bad one is dropped with a warning rather than failing the call,
 // which would report a change that happened as one that did not.
-func checkUndo(specs []ActionSpec, spec ActionSpec, result *ActionResult) {
+func checkUndo(specs []ToolSpec, spec ToolSpec, result *ToolResult) {
 	if spec.Reversibility != ReversibilityReversible {
 		if result.Undo != nil {
 			result.Undo = nil
-			result.Warnings = append(result.Warnings, "the plugin returned an undo for an action it declares not reversible; it was dropped")
+			result.Warnings = append(result.Warnings, "the plugin returned an undo for a tool it declares not reversible; it was dropped")
 		}
 		return
 	}
 	if result.Undo == nil {
-		result.Warnings = append(result.Warnings, "the plugin returned no undo for a reversible action")
+		result.Warnings = append(result.Warnings, "the plugin returned no undo for a reversible tool")
 		return
 	}
 
-	undo := ActionRequest{Action: result.Undo.Action, Params: result.Undo.Params}
-	inverse := slices.IndexFunc(specs, func(s ActionSpec) bool { return s.Name == undo.Action })
-	if undo.Action != spec.Inverse || inverse < 0 {
+	undo := ToolRequest{Tool: result.Undo.Tool, Params: result.Undo.Params}
+	inverse := slices.IndexFunc(specs, func(s ToolSpec) bool { return s.Name == undo.Tool })
+	if undo.Tool != spec.Inverse || inverse < 0 {
 		result.Undo = nil
 		result.Warnings = append(result.Warnings, fmt.Sprintf("the plugin's undo was not the declared inverse %q; it was dropped", spec.Inverse))
 		return
@@ -716,23 +726,23 @@ func checkUndo(specs []ActionSpec, spec ActionSpec, result *ActionResult) {
 const manifestFormat = 1
 
 // ManifestDigest returns "sha256:<hex>" over a canonical JSON encoding of the
-// manifest, sorted by action name, so a runner can pin the exact set of
-// actions it approved and notice any change to them, down to one bound.
-func ManifestDigest(specs []ActionSpec) string {
+// manifest, sorted by tool name, so a runner can pin the exact set of
+// tools it approved and notice any change to them, down to one bound.
+func ManifestDigest(specs []ToolSpec) string {
 	sorted := slices.Clone(specs)
-	slices.SortFunc(sorted, func(a, b ActionSpec) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(sorted, func(a, b ToolSpec) int { return strings.Compare(a.Name, b.Name) })
 	if sorted == nil {
-		sorted = []ActionSpec{}
+		sorted = []ToolSpec{}
 	}
 
 	// encoding/json writes struct fields in declaration order and these
 	// types hold no maps, so the encoding is stable.
 	data, err := json.Marshal(struct {
-		Format  int          `json:"format"`
-		Actions []ActionSpec `json:"actions"`
+		Format int        `json:"format"`
+		Tools  []ToolSpec `json:"tools"`
 	}{manifestFormat, sorted})
 	if err != nil {
-		panic(fmt.Sprintf("encoding an action manifest: %v", err))
+		panic(fmt.Sprintf("encoding a tool manifest: %v", err))
 	}
 	sum := sha256.Sum256(data)
 	return "sha256:" + hex.EncodeToString(sum[:])

@@ -32,12 +32,12 @@ var Handshake = goplugin.HandshakeConfig{
 
 // RemoteSource is the host-facing view of a plugin process. It mirrors
 // Source but is context-aware and exposes the plugin's metadata.
-// FetchSampleData, PlanQuery, ExecuteQuery, PlanAction and ExecuteAction
+// FetchSampleData, PlanQuery, ExecuteQuery, PlanTool and ExecuteTool
 // fail with an Unimplemented gRPC status when the plugin's Source does not
 // implement the matching optional interface; hosts should check
-// Meta.SupportsDataPreview, Meta.SupportsQuery and Meta.SupportsActions
+// Meta.SupportsDataPreview, Meta.SupportsQuery and Meta.SupportsTools
 // before calling them, and Meta.SupportsTriggers before WatchTrigger. A
-// request that fails CheckActionRequest or ValidateTriggerParams in the
+// request that fails CheckToolRequest or ValidateTriggerParams in the
 // plugin fails with InvalidArgument.
 type RemoteSource interface {
 	GetMeta(ctx context.Context) (*Meta, error)
@@ -46,8 +46,8 @@ type RemoteSource interface {
 	FetchSampleData(ctx context.Context, config RawConfig, a *Asset) ([]string, [][]any, error)
 	PlanQuery(ctx context.Context, config RawConfig, req QueryRequest) (*QueryPlan, error)
 	ExecuteQuery(ctx context.Context, config RawConfig, req QueryRequest) (QueryStream, error)
-	PlanAction(ctx context.Context, config RawConfig, req ActionRequest) (*ActionPlan, error)
-	ExecuteAction(ctx context.Context, config RawConfig, req ActionRequest) (*ActionResult, error)
+	PlanTool(ctx context.Context, config RawConfig, req ToolRequest) (*ToolPlan, error)
+	ExecuteTool(ctx context.Context, config RawConfig, req ToolRequest) (*ToolResult, error)
 	WatchTrigger(ctx context.Context, config RawConfig, trigger string, params map[string]any) (TriggerStream, error)
 }
 

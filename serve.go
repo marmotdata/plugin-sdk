@@ -30,21 +30,21 @@ type ServeConfig struct {
 func Serve(config *ServeConfig) {
 	_, config.Meta.SupportsDataPreview = config.Source.(DataFetcher)
 	_, config.Meta.SupportsQuery = config.Source.(Querier)
-	config.Meta.SupportsActions, config.Meta.Actions, config.Meta.ActionsDigest = false, nil, ""
-	if actor, ok := config.Source.(Actor); ok {
+	config.Meta.SupportsTools, config.Meta.Tools, config.Meta.ToolsDigest = false, nil, ""
+	if toolset, ok := config.Source.(Toolset); ok {
 		// The manifest is captured once, here, and every request is
 		// checked against this copy. A plugin with a malformed one does
-		// not start at all, rather than serving actions nobody can bound.
-		specs := actor.Actions()
+		// not start at all, rather than serving tools nobody can bound.
+		specs := toolset.Tools()
 		if err := ValidateManifest(specs); err != nil {
-			fmt.Fprintf(os.Stderr, "invalid action manifest: %v\n", err)
+			fmt.Fprintf(os.Stderr, "invalid tool manifest: %v\n", err)
 			os.Exit(1)
 		}
-		config.Meta.SupportsActions, config.Meta.Actions, config.Meta.ActionsDigest = true, specs, ManifestDigest(specs)
+		config.Meta.SupportsTools, config.Meta.Tools, config.Meta.ToolsDigest = true, specs, ManifestDigest(specs)
 	}
 	config.Meta.SupportsTriggers, config.Meta.Triggers, config.Meta.TriggersDigest = false, nil, ""
 	if watcher, ok := config.Source.(Watcher); ok {
-		// Captured once like the action manifest, and every watch and
+		// Captured once like the tool manifest, and every watch and
 		// event is checked against this copy.
 		specs := watcher.Triggers()
 		if err := ValidateTriggers(specs); err != nil {

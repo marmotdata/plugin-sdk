@@ -423,119 +423,119 @@ func (s *grpcQueryStream) Close() error {
 	return s.stop()
 }
 
-func (s *grpcServer) PlanAction(ctx context.Context, req *proto.PlanActionRequest) (*proto.PlanActionResponse, error) {
-	actor, config, actionReq, ctx, err := s.prepareAction(ctx, req.ConfigJson, req.ActionJson, req.IdentityTokenFile, false)
+func (s *grpcServer) PlanTool(ctx context.Context, req *proto.PlanToolRequest) (*proto.PlanToolResponse, error) {
+	toolset, config, toolReq, ctx, err := s.prepareTool(ctx, req.ConfigJson, req.ToolJson, req.IdentityTokenFile, false)
 	if err != nil {
 		return nil, err
 	}
 
-	plan, err := actor.PlanAction(ctx, config, actionReq)
+	plan, err := toolset.PlanTool(ctx, config, toolReq)
 	if err != nil {
 		return nil, err
 	}
 	// A plan with no precondition could never bind an execution to what
 	// was previewed, so it is a plugin bug rather than a plan.
 	if plan == nil || plan.Precondition == "" {
-		return nil, fmt.Errorf("plugin returned a plan for %s without a precondition", actionReq.Action)
+		return nil, fmt.Errorf("plugin returned a plan for %s without a precondition", toolReq.Tool)
 	}
 
 	data, err := json.Marshal(plan)
 	if err != nil {
-		return nil, fmt.Errorf("marshaling action plan: %w", err)
+		return nil, fmt.Errorf("marshaling tool plan: %w", err)
 	}
-	return &proto.PlanActionResponse{PlanJson: data}, nil
+	return &proto.PlanToolResponse{PlanJson: data}, nil
 }
 
-func (s *grpcServer) ExecuteAction(ctx context.Context, req *proto.ExecuteActionRequest) (*proto.ExecuteActionResponse, error) {
-	actor, config, actionReq, ctx, err := s.prepareAction(ctx, req.ConfigJson, req.ActionJson, req.IdentityTokenFile, true)
+func (s *grpcServer) ExecuteTool(ctx context.Context, req *proto.ExecuteToolRequest) (*proto.ExecuteToolResponse, error) {
+	toolset, config, toolReq, ctx, err := s.prepareTool(ctx, req.ConfigJson, req.ToolJson, req.IdentityTokenFile, true)
 	if err != nil {
 		return nil, err
 	}
 
-	result, err := actor.ExecuteAction(ctx, config, actionReq)
+	result, err := toolset.ExecuteTool(ctx, config, toolReq)
 	if err != nil {
 		return nil, err
 	}
 	if result == nil {
-		return nil, fmt.Errorf("plugin returned no result for %s", actionReq.Action)
+		return nil, fmt.Errorf("plugin returned no result for %s", toolReq.Tool)
 	}
-	spec := s.actionSpec(actionReq.Action)
-	checkUndo(s.meta.Actions, spec, result)
+	spec := s.toolSpec(toolReq.Tool)
+	checkUndo(s.meta.Tools, spec, result)
 	if !spec.ReadOnly() && (len(result.Output) > 0 || result.Untrusted) {
 		// Output is for reads; a write describes its change in Before
 		// and After, which a host shows for review.
 		result.Output, result.Untrusted = nil, false
-		result.Warnings = append(result.Warnings, "the plugin returned read output for an action that is not a read; it was dropped")
+		result.Warnings = append(result.Warnings, "the plugin returned read output for a tool that is not a read; it was dropped")
 	}
 
 	data, err := json.Marshal(result)
 	if err != nil {
-		return nil, fmt.Errorf("marshaling action result: %w", err)
+		return nil, fmt.Errorf("marshaling tool result: %w", err)
 	}
 	// Refused whole rather than cut, so a host never mistakes part of an
 	// answer for all of it.
 	if spec.ReadOnly() && len(data) > MaxReadOutputBytes {
-		return nil, status.Errorf(codes.ResourceExhausted, "the result of %s is %d bytes, above the %d a read may return; narrow the read", actionReq.Action, len(data), MaxReadOutputBytes)
+		return nil, status.Errorf(codes.ResourceExhausted, "the result of %s is %d bytes, above the %d a read may return; narrow the read", toolReq.Tool, len(data), MaxReadOutputBytes)
 	}
-	return &proto.ExecuteActionResponse{ResultJson: data}, nil
+	return &proto.ExecuteToolResponse{ResultJson: data}, nil
 }
 
-// prepareAction is the gate every action passes before the plugin sees it:
+// prepareTool is the gate every tool passes before the plugin sees it:
 // the request is checked against the manifest Serve captured at start, not
 // one the plugin could return differently now, its parameters are
 // normalised, DryRun is set by which RPC this is, and Validate runs for the
 // same reason it does in Discover.
-func (s *grpcServer) prepareAction(ctx context.Context, configJSON, actionJSON []byte, tokenFile string, execute bool) (Actor, RawConfig, ActionRequest, context.Context, error) {
-	actor, ok := s.source.(Actor)
+func (s *grpcServer) prepareTool(ctx context.Context, configJSON, toolJSON []byte, tokenFile string, execute bool) (Toolset, RawConfig, ToolRequest, context.Context, error) {
+	toolset, ok := s.source.(Toolset)
 	if !ok {
-		return nil, nil, ActionRequest{}, ctx, status.Error(codes.Unimplemented, "plugin does not support actions")
+		return nil, nil, ToolRequest{}, ctx, status.Error(codes.Unimplemented, "plugin does not support tools")
 	}
 
 	var config RawConfig
 	if err := json.Unmarshal(configJSON, &config); err != nil {
-		return nil, nil, ActionRequest{}, ctx, fmt.Errorf("unmarshaling config: %w", err)
+		return nil, nil, ToolRequest{}, ctx, fmt.Errorf("unmarshaling config: %w", err)
 	}
-	var req ActionRequest
-	if err := json.Unmarshal(actionJSON, &req); err != nil {
-		return nil, nil, ActionRequest{}, ctx, fmt.Errorf("unmarshaling action request: %w", err)
+	var req ToolRequest
+	if err := json.Unmarshal(toolJSON, &req); err != nil {
+		return nil, nil, ToolRequest{}, ctx, fmt.Errorf("unmarshaling tool request: %w", err)
 	}
 
-	spec, err := CheckActionRequest(s.meta.Actions, req, execute)
+	spec, err := CheckToolRequest(s.meta.Tools, req, execute)
 	if err != nil {
-		return nil, nil, ActionRequest{}, ctx, status.Error(codes.InvalidArgument, err.Error())
+		return nil, nil, ToolRequest{}, ctx, status.Error(codes.InvalidArgument, err.Error())
 	}
 	req.Params = normalizeParams(spec, req.Params)
 	req.DryRun = !execute
 
 	validated, err := s.validate(config)
 	if err != nil {
-		return nil, nil, ActionRequest{}, ctx, err
+		return nil, nil, ToolRequest{}, ctx, err
 	}
 	if validated == nil {
 		validated = config
 	}
 	ctx, err = withIdentity(ctx, validated, tokenFile)
 	if err != nil {
-		return nil, nil, ActionRequest{}, ctx, err
+		return nil, nil, ToolRequest{}, ctx, err
 	}
-	return actor, config, req, ctx, nil
+	return toolset, config, req, ctx, nil
 }
 
-func (s *grpcServer) actionSpec(name string) ActionSpec {
-	for _, spec := range s.meta.Actions {
+func (s *grpcServer) toolSpec(name string) ToolSpec {
+	for _, spec := range s.meta.Tools {
 		if spec.Name == name {
 			return spec
 		}
 	}
-	return ActionSpec{}
+	return ToolSpec{}
 }
 
-func (c *grpcClient) PlanAction(ctx context.Context, config RawConfig, req ActionRequest) (*ActionPlan, error) {
-	var plan ActionPlan
-	err := c.callAction(ctx, config, req, func(configData, actionData []byte, tokenFile string) ([]byte, error) {
-		resp, err := c.client.PlanAction(ctx, &proto.PlanActionRequest{
+func (c *grpcClient) PlanTool(ctx context.Context, config RawConfig, req ToolRequest) (*ToolPlan, error) {
+	var plan ToolPlan
+	err := c.callTool(ctx, config, req, func(configData, toolData []byte, tokenFile string) ([]byte, error) {
+		resp, err := c.client.PlanTool(ctx, &proto.PlanToolRequest{
 			ConfigJson:        configData,
-			ActionJson:        actionData,
+			ToolJson:          toolData,
 			IdentityTokenFile: tokenFile,
 		})
 		if err != nil {
@@ -549,12 +549,12 @@ func (c *grpcClient) PlanAction(ctx context.Context, config RawConfig, req Actio
 	return &plan, nil
 }
 
-func (c *grpcClient) ExecuteAction(ctx context.Context, config RawConfig, req ActionRequest) (*ActionResult, error) {
-	var result ActionResult
-	err := c.callAction(ctx, config, req, func(configData, actionData []byte, tokenFile string) ([]byte, error) {
-		resp, err := c.client.ExecuteAction(ctx, &proto.ExecuteActionRequest{
+func (c *grpcClient) ExecuteTool(ctx context.Context, config RawConfig, req ToolRequest) (*ToolResult, error) {
+	var result ToolResult
+	err := c.callTool(ctx, config, req, func(configData, toolData []byte, tokenFile string) ([]byte, error) {
+		resp, err := c.client.ExecuteTool(ctx, &proto.ExecuteToolRequest{
 			ConfigJson:        configData,
-			ActionJson:        actionData,
+			ToolJson:          toolData,
 			IdentityTokenFile: tokenFile,
 		})
 		if err != nil {
@@ -568,23 +568,23 @@ func (c *grpcClient) ExecuteAction(ctx context.Context, config RawConfig, req Ac
 	return &result, nil
 }
 
-// callAction encodes an action call, holds the identity token for its
+// callTool encodes a tool call, holds the identity token for its
 // length and decodes the reply into out.
-func (c *grpcClient) callAction(ctx context.Context, config RawConfig, req ActionRequest, call func(configData, actionData []byte, tokenFile string) ([]byte, error), out any) error {
+func (c *grpcClient) callTool(ctx context.Context, config RawConfig, req ToolRequest, call func(configData, toolData []byte, tokenFile string) ([]byte, error), out any) error {
 	configData, err := json.Marshal(config)
 	if err != nil {
 		return fmt.Errorf("marshaling config: %w", err)
 	}
-	actionData, err := json.Marshal(req)
+	toolData, err := json.Marshal(req)
 	if err != nil {
-		return fmt.Errorf("marshaling action request: %w", err)
+		return fmt.Errorf("marshaling tool request: %w", err)
 	}
 
 	tokenFile, stop, err := identityFor(ctx, config)
 	if err != nil {
 		return err
 	}
-	data, err := call(configData, actionData, tokenFile)
+	data, err := call(configData, toolData, tokenFile)
 	if stopErr := stop(); stopErr != nil && err != nil {
 		err = fmt.Errorf("%w (%v)", err, stopErr)
 	}
@@ -593,7 +593,7 @@ func (c *grpcClient) callAction(ctx context.Context, config RawConfig, req Actio
 	}
 
 	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("unmarshaling action reply: %w", err)
+		return fmt.Errorf("unmarshaling tool reply: %w", err)
 	}
 	return nil
 }

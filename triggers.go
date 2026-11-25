@@ -14,10 +14,10 @@ import (
 
 // Watcher is an optional Source extension for plugins that notice things
 // happening in the systems they catalogue, such as a workload that keeps
-// crashing, and report them as structured events.
+// crashing, and report them as structured events that start Marmot tasks.
 //
 // Triggers runs once, when Serve starts, and must return the same manifest
-// on every call, like Actor.Actions. Watch runs one trigger with params
+// on every call, like Toolset.Tools. Watch runs one trigger with params
 // until ctx ends, calling emit for each event. It only reads: a watch never
 // changes the system it watches.
 //
@@ -47,10 +47,10 @@ type TriggerSpec struct {
 	Description string `json:"description"`
 	// Targets lists every kind of object an event can name.
 	Targets []TargetKind `json:"targets"`
-	// Params take the same types and bounds as action parameters, and
+	// Params take the same types and bounds as tool parameters, and
 	// also lists and longer strings, since they come from the host's own
 	// configuration.
-	Params []ActionParam `json:"params,omitempty"`
+	Params []ToolParam `json:"params,omitempty"`
 	// Conditions lists every value an event's "condition" fact can take,
 	// when the trigger sets one. A trigger whose conditions the host's
 	// configuration names, such as a customer's own CEL condition, leaves
@@ -112,7 +112,7 @@ func TriggerFingerprint(parts ...string) string {
 }
 
 // ValidateTriggers checks a plugin's trigger manifest like ValidateManifest
-// checks its actions. Serve refuses to start a plugin whose triggers fail.
+// checks its tools. Serve refuses to start a plugin whose triggers fail.
 func ValidateTriggers(specs []TriggerSpec) error {
 	names := make(map[string]bool, len(specs))
 	for _, spec := range specs {
@@ -154,7 +154,7 @@ func validateTriggerSpec(spec TriggerSpec) error {
 }
 
 // ValidateTriggerParams checks params against a trigger's declared
-// parameters, as ValidateParams does for an action's.
+// parameters, as ValidateParams does for a tool's.
 func ValidateTriggerParams(spec TriggerSpec, params map[string]any) error {
 	return validateParams(spec.Name, spec.Params, params)
 }
@@ -262,7 +262,7 @@ const triggersFormat = 1
 
 // TriggersDigest returns "sha256:<hex>" over a canonical JSON encoding of
 // the trigger manifest, sorted by name. It is separate from ManifestDigest,
-// so adding triggers to a plugin does not change the digest its actions are
+// so adding triggers to a plugin does not change the digest its tools are
 // pinned by.
 func TriggersDigest(specs []TriggerSpec) string {
 	sorted := slices.Clone(specs)

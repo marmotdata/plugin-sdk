@@ -1,7 +1,7 @@
-// Command actionplugin is a minimal Actor used by plugintest's own tests.
+// Command toolplugin is a minimal Toolset used by plugintest's own tests.
 // It acts on a counter kept in a file, since every call runs in a fresh
 // process, with the file's version as the precondition. It echoes the stamps
-// it was handed so the test can see what reached it, and one action returns
+// it was handed so the test can see what reached it, and one tool returns
 // an undo it should not, to show the SDK drops it.
 package main
 
@@ -44,8 +44,8 @@ func (s *Source) Discover(_ context.Context, _ pluginsdk.RawConfig) (*pluginsdk.
 	return &pluginsdk.DiscoveryResult{}, nil
 }
 
-func (s *Source) Actions() []pluginsdk.ActionSpec {
-	return []pluginsdk.ActionSpec{
+func (s *Source) Tools() []pluginsdk.ToolSpec {
+	return []pluginsdk.ToolSpec{
 		{
 			Name:          "set_count",
 			Version:       1,
@@ -55,7 +55,7 @@ func (s *Source) Actions() []pluginsdk.ActionSpec {
 			Reversibility: pluginsdk.ReversibilityReversible,
 			Risk:          pluginsdk.RiskBounded,
 			Inverse:       "set_count",
-			Params: []pluginsdk.ActionParam{
+			Params: []pluginsdk.ToolParam{
 				{Name: "count", Description: "New value", Type: pluginsdk.ParamInt, Required: true, Min: 0, Max: 10},
 			},
 		},
@@ -71,13 +71,13 @@ func (s *Source) Actions() []pluginsdk.ActionSpec {
 	}
 }
 
-func (s *Source) PlanAction(_ context.Context, raw pluginsdk.RawConfig, req pluginsdk.ActionRequest) (*pluginsdk.ActionPlan, error) {
+func (s *Source) PlanTool(_ context.Context, raw pluginsdk.RawConfig, req pluginsdk.ToolRequest) (*pluginsdk.ToolPlan, error) {
 	st, err := load(raw)
 	if err != nil {
 		return nil, err
 	}
 	count, _ := req.IntParam("count")
-	return &pluginsdk.ActionPlan{
+	return &pluginsdk.ToolPlan{
 		Target:       "counter",
 		TargetKind:   "test/counter",
 		Summary:      fmt.Sprintf("dry_run=%t origin=%s identity=%s", req.DryRun, req.Origin, req.Identity),
@@ -87,7 +87,7 @@ func (s *Source) PlanAction(_ context.Context, raw pluginsdk.RawConfig, req plug
 	}, nil
 }
 
-func (s *Source) ExecuteAction(_ context.Context, raw pluginsdk.RawConfig, req pluginsdk.ActionRequest) (*pluginsdk.ActionResult, error) {
+func (s *Source) ExecuteTool(_ context.Context, raw pluginsdk.RawConfig, req pluginsdk.ToolRequest) (*pluginsdk.ToolResult, error) {
 	st, err := load(raw)
 	if err != nil {
 		return nil, err
@@ -96,18 +96,18 @@ func (s *Source) ExecuteAction(_ context.Context, raw pluginsdk.RawConfig, req p
 		return nil, errors.New("counter changed since it was planned")
 	}
 
-	result := &pluginsdk.ActionResult{
+	result := &pluginsdk.ToolResult{
 		Target:     "counter",
 		TargetKind: "test/counter",
 		Summary:    fmt.Sprintf("dry_run=%t origin=%s identity=%s", req.DryRun, req.Origin, req.Identity),
 	}
-	if req.Action == "nudge" {
+	if req.Tool == "nudge" {
 		// Not reversible, so the SDK must drop this.
-		result.Undo = &pluginsdk.ActionRequest{Action: "set_count", Params: map[string]any{"count": 1}}
+		result.Undo = &pluginsdk.ToolRequest{Tool: "set_count", Params: map[string]any{"count": 1}}
 	} else {
 		previous := st.Count
 		st.Count, _ = req.IntParam("count")
-		result.Undo = &pluginsdk.ActionRequest{Action: "set_count", Params: map[string]any{"count": previous}}
+		result.Undo = &pluginsdk.ToolRequest{Tool: "set_count", Params: map[string]any{"count": previous}}
 	}
 	st.Version++
 	if err := save(raw, st); err != nil {
@@ -139,10 +139,10 @@ func save(raw pluginsdk.RawConfig, st state) error {
 func main() {
 	pluginsdk.Serve(&pluginsdk.ServeConfig{
 		Meta: pluginsdk.Meta{
-			ID:          "action",
-			Name:        "Action",
-			Description: "Test Actor plugin for plugintest",
-			Icon:        "action",
+			ID:          "tool",
+			Name:        "Tool",
+			Description: "Test Toolset plugin for plugintest",
+			Icon:        "tool",
 			Category:    "test",
 			ConfigSpec:  pluginsdk.GenerateConfigSpec(Config{}),
 		},

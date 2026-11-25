@@ -9,47 +9,47 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func readSpec() ActionSpec {
-	return ActionSpec{
+func readSpec() ToolSpec {
+	return ToolSpec{
 		Name: "workload_status", Version: 1, Title: "Status", Description: "Reads a workload",
 		Targets: []TargetKind{"kubernetes/deployment"}, Reversibility: ReversibilityReadOnly, Risk: RiskRead,
-		Params: []ActionParam{{Name: "name", Description: "Name", Type: ParamString, Required: true, MaxLength: 63}},
+		Params: []ToolParam{{Name: "name", Description: "Name", Type: ParamString, Required: true, MaxLength: 63}},
 	}
 }
 
-func TestReadActionsAreRiskZeroAndReadOnlyTogether(t *testing.T) {
-	require.NoError(t, ValidateManifest([]ActionSpec{readSpec()}))
+func TestReadToolsAreRiskZeroAndReadOnlyTogether(t *testing.T) {
+	require.NoError(t, ValidateManifest([]ToolSpec{readSpec()}))
 
 	riskOnly := readSpec()
 	riskOnly.Reversibility = ReversibilitySelfHealing
-	assert.ErrorContains(t, ValidateManifest([]ActionSpec{riskOnly}), "only valid together")
+	assert.ErrorContains(t, ValidateManifest([]ToolSpec{riskOnly}), "only valid together")
 
 	readOnlyOnly := readSpec()
 	readOnlyOnly.Risk = RiskBounded
-	assert.ErrorContains(t, ValidateManifest([]ActionSpec{readOnlyOnly}), "only valid together")
+	assert.ErrorContains(t, ValidateManifest([]ToolSpec{readOnlyOnly}), "only valid together")
 
 	withInverse := readSpec()
 	withInverse.Inverse = "workload_status"
-	assert.ErrorContains(t, ValidateManifest([]ActionSpec{withInverse}), "no inverse")
+	assert.ErrorContains(t, ValidateManifest([]ToolSpec{withInverse}), "no inverse")
 
 	// A write whose declared inverse only reads would claim an undo that changes nothing.
-	write := ActionSpec{
+	write := ToolSpec{
 		Name: "scale", Version: 1, Title: "Scale", Description: "Scales",
 		Targets: []TargetKind{"kubernetes/deployment"}, Reversibility: ReversibilityReversible, Risk: RiskBounded, Inverse: "workload_status",
 	}
-	assert.ErrorContains(t, ValidateManifest([]ActionSpec{write, readSpec()}), "only reads")
+	assert.ErrorContains(t, ValidateManifest([]ToolSpec{write, readSpec()}), "only reads")
 
 	lists := readSpec()
-	lists.Params = append(lists.Params, ActionParam{Name: "kinds", Description: "Kinds", Type: ParamEnumList, Enum: []string{"a"}, MaxItems: 1})
-	assert.ErrorContains(t, ValidateManifest([]ActionSpec{lists}), "scalar parameters only")
+	lists.Params = append(lists.Params, ToolParam{Name: "kinds", Description: "Kinds", Type: ParamEnumList, Enum: []string{"a"}, MaxItems: 1})
+	assert.ErrorContains(t, ValidateManifest([]ToolSpec{lists}), "scalar parameters only")
 }
 
 func TestReadsNeedNoPreconditionAndCannotBePlanned(t *testing.T) {
-	specs := []ActionSpec{readSpec()}
-	req := ActionRequest{Action: "workload_status", Params: map[string]any{"name": "api"}, Identity: "user:a", Origin: "task_run:1"}
-	_, err := CheckActionRequest(specs, req, true)
+	specs := []ToolSpec{readSpec()}
+	req := ToolRequest{Tool: "workload_status", Params: map[string]any{"name": "api"}, Identity: "user:a", Origin: "task_run:1"}
+	_, err := CheckToolRequest(specs, req, true)
 	require.NoError(t, err, "a read executes without a precondition")
-	_, err = CheckActionRequest(specs, req, false)
+	_, err = CheckToolRequest(specs, req, false)
 	assert.ErrorContains(t, err, "nothing to plan")
 }
 
@@ -58,7 +58,7 @@ func watchSpec() TriggerSpec {
 		Name: "workload_unhealthy", Version: 1, Title: "Unhealthy", Description: "Fires on unhealthy workloads",
 		Targets:    []TargetKind{"kubernetes/pod", "kubernetes/deployment"},
 		Conditions: []string{"crash_looping", "not_ready"},
-		Params: []ActionParam{
+		Params: []ToolParam{
 			{Name: "kinds", Description: "Kinds", Type: ParamEnumList, Enum: []string{"pod", "deployment"}, MaxItems: 2},
 			{Name: "namespaces", Description: "Namespaces", Type: ParamStringList, MaxLength: 63, Pattern: `[a-z0-9-]+`, MaxItems: 8},
 			{Name: "for_minutes", Description: "Minutes", Type: ParamInt, Min: 1, Max: 240},
@@ -136,7 +136,7 @@ func TestCheckTriggerEvent(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestTriggersDigestIsSeparateFromTheActionManifest(t *testing.T) {
+func TestTriggersDigestIsSeparateFromTheToolManifest(t *testing.T) {
 	a, b := TriggersDigest([]TriggerSpec{watchSpec()}), TriggersDigest(nil)
 	assert.NotEqual(t, a, b)
 	changed := watchSpec()
