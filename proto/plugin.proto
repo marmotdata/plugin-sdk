@@ -18,6 +18,12 @@ service Source {
   // implement Querier respond with UNIMPLEMENTED.
   rpc PlanQuery(PlanQueryRequest) returns (PlanQueryResponse);
   rpc ExecuteQuery(ExecuteQueryRequest) returns (stream ExecuteQueryChunk);
+  // PlanAction and ExecuteAction are optional; plugins whose source does
+  // not implement Actor respond with UNIMPLEMENTED. The action manifest
+  // travels in GetMeta, so a host learns what a plugin can do without
+  // calling either.
+  rpc PlanAction(PlanActionRequest) returns (PlanActionResponse);
+  rpc ExecuteAction(ExecuteActionRequest) returns (ExecuteActionResponse);
 }
 
 message GetMetaRequest {}
@@ -92,4 +98,32 @@ message ExecuteQueryRequest {
 message ExecuteQueryChunk {
   // JSON-encoded pluginsdk.QueryResultChunk
   bytes chunk_json = 1;
+}
+
+message PlanActionRequest {
+  // JSON-encoded raw plugin config
+  bytes config_json = 1;
+  // JSON-encoded pluginsdk.ActionRequest
+  bytes action_json = 2;
+  // As DiscoverRequest.identity_token_file.
+  string identity_token_file = 3;
+}
+
+message PlanActionResponse {
+  // JSON-encoded pluginsdk.ActionPlan
+  bytes plan_json = 1;
+}
+
+message ExecuteActionRequest {
+  // JSON-encoded raw plugin config
+  bytes config_json = 1;
+  // JSON-encoded pluginsdk.ActionRequest
+  bytes action_json = 2;
+  // As DiscoverRequest.identity_token_file.
+  string identity_token_file = 3;
+}
+
+message ExecuteActionResponse {
+  // JSON-encoded pluginsdk.ActionResult
+  bytes result_json = 1;
 }

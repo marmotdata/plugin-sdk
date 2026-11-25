@@ -3,11 +3,14 @@ package plugintest
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 
 	pluginsdk "github.com/marmotdata/plugin-sdk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestBinaryRoundTrip(t *testing.T) {
@@ -108,4 +111,102 @@ func TestOpenRefusesSwappedBinary(t *testing.T) {
 	_, err = pluginsdk.Open(bin.Path, sum, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "checksum")
+}
+
+func TestActionRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	bin := Build(t, "testdata/actionplugin")
+	config := pluginsdk.RawConfig{"state_file": filepath.Join(t.TempDir(), "counter.json")}
+
+	meta, err := bin.Meta(ctx)
+	require.NoError(t, err)
+	assert.True(t, meta.SupportsActions, "Serve must detect the Actor")
+	require.Len(t, meta.Actions, 2)
+	assert.Equal(t, pluginsdk.ManifestDigest(meta.Actions), meta.ActionsDigest)
+
+	req := pluginsdk.ActionRequest{
+		Action:   "set_count",
+		Params:   map[string]any{"count": 7},
+		Identity: "user:alice",
+		Origin:   "task_run:1234",
+		DryRun:   false, // Serve sets it for a plan whatever the caller sent
+	}
+	plan, err := bin.PlanAction(ctx, config, req)
+	require.NoError(t, err)
+	assert.Equal(t, "dry_run=true origin=task_run:1234 identity=user:alice", plan.Summary)
+	assert.JSONEq(t, "0", string(plan.Before))
+	assert.JSONEq(t, "7", string(plan.After))
+	require.Equal(t, "0", plan.Precondition)
+
+	// Executing without the plan's precondition is refused by the SDK.
+	_, err = bin.ExecuteAction(ctx, config, req)
+	require.Error(t, err)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+
+	// Asking execute for a dry run is refused rather than run for real.
+	dry := req
+	dry.Precondition, dry.DryRun = plan.Precondition, true
+	_, err = bin.ExecuteAction(ctx, config, dry)
+	require.Error(t, err)
+
+	req.Precondition = plan.Precondition
+	result, err := bin.ExecuteAction(ctx, config, req)
+	require.NoError(t, err)
+	assert.Equal(t, "dry_run=false origin=task_run:1234 identity=user:alice", result.Summary)
+	require.NotNil(t, result.Undo)
+	assert.Equal(t, "set_count", result.Undo.Action)
+	assert.Equal(t, map[string]any{"count": float64(0)}, result.Undo.Params)
+	assert.Empty(t, result.Undo.Origin, "whoever undoes it stamps their own origin")
+
+	// The same precondition again is stale: the state moved on.
+	_, err = bin.ExecuteAction(ctx, config, req)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "changed since it was planned")
+
+	// An undo returned for an action not declared reversible is dropped.
+	nudge := pluginsdk.ActionRequest{Action: "nudge", Identity: "user:alice", Origin: "task_run:1234", Precondition: "1"}
+	result, err = bin.ExecuteAction(ctx, config, nudge)
+	require.NoError(t, err)
+	assert.Nil(t, result.Undo)
+	assert.NotEmpty(t, result.Warnings)
+}
+
+func TestActionRequestsAreCheckedBeforeThePlugin(t *testing.T) {
+	ctx := context.Background()
+	bin := Build(t, "testdata/actionplugin")
+	config := pluginsdk.RawConfig{"state_file": filepath.Join(t.TempDir(), "counter.json")}
+	base := pluginsdk.ActionRequest{Action: "set_count", Params: map[string]any{"count": 1}, Identity: "user:alice", Origin: "task_run:1"}
+
+	cases := map[string]func(r *pluginsdk.ActionRequest){
+		"unknown action":   func(r *pluginsdk.ActionRequest) { r.Action = "delete_everything" },
+		"out of bounds":    func(r *pluginsdk.ActionRequest) { r.Params = map[string]any{"count": 11} },
+		"unknown param":    func(r *pluginsdk.ActionRequest) { r.Params = map[string]any{"count": 1, "shell": "rm"} },
+		"missing param":    func(r *pluginsdk.ActionRequest) { r.Params = nil },
+		"no origin":        func(r *pluginsdk.ActionRequest) { r.Origin = "" },
+		"no identity":      func(r *pluginsdk.ActionRequest) { r.Identity = "" },
+		"header injection": func(r *pluginsdk.ActionRequest) { r.Origin = "task_run:1\r\nX-Evil: 1" },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			req := base
+			mutate(&req)
+			_, err := bin.PlanAction(ctx, config, req)
+			require.Error(t, err)
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+		})
+	}
+}
+
+func TestActionsUnsupported(t *testing.T) {
+	ctx := context.Background()
+	bin := Build(t, "testdata/echoplugin")
+
+	meta, err := bin.Meta(ctx)
+	require.NoError(t, err)
+	assert.False(t, meta.SupportsActions)
+	assert.Empty(t, meta.ActionsDigest)
+
+	_, err = bin.PlanAction(ctx, pluginsdk.RawConfig{"name": "orders"}, pluginsdk.ActionRequest{Action: "x", Identity: "u", Origin: "o"})
+	require.Error(t, err)
+	assert.Equal(t, codes.Unimplemented, status.Code(err))
 }

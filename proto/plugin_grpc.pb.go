@@ -25,6 +25,8 @@ const (
 	Source_FetchSampleData_FullMethodName = "/marmot.plugin.v1.Source/FetchSampleData"
 	Source_PlanQuery_FullMethodName       = "/marmot.plugin.v1.Source/PlanQuery"
 	Source_ExecuteQuery_FullMethodName    = "/marmot.plugin.v1.Source/ExecuteQuery"
+	Source_PlanAction_FullMethodName      = "/marmot.plugin.v1.Source/PlanAction"
+	Source_ExecuteAction_FullMethodName   = "/marmot.plugin.v1.Source/ExecuteAction"
 )
 
 // SourceClient is the client API for Source service.
@@ -45,6 +47,12 @@ type SourceClient interface {
 	// implement Querier respond with UNIMPLEMENTED.
 	PlanQuery(ctx context.Context, in *PlanQueryRequest, opts ...grpc.CallOption) (*PlanQueryResponse, error)
 	ExecuteQuery(ctx context.Context, in *ExecuteQueryRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ExecuteQueryChunk], error)
+	// PlanAction and ExecuteAction are optional; plugins whose source does
+	// not implement Actor respond with UNIMPLEMENTED. The action manifest
+	// travels in GetMeta, so a host learns what a plugin can do without
+	// calling either.
+	PlanAction(ctx context.Context, in *PlanActionRequest, opts ...grpc.CallOption) (*PlanActionResponse, error)
+	ExecuteAction(ctx context.Context, in *ExecuteActionRequest, opts ...grpc.CallOption) (*ExecuteActionResponse, error)
 }
 
 type sourceClient struct {
@@ -124,6 +132,26 @@ func (c *sourceClient) ExecuteQuery(ctx context.Context, in *ExecuteQueryRequest
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Source_ExecuteQueryClient = grpc.ServerStreamingClient[ExecuteQueryChunk]
 
+func (c *sourceClient) PlanAction(ctx context.Context, in *PlanActionRequest, opts ...grpc.CallOption) (*PlanActionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PlanActionResponse)
+	err := c.cc.Invoke(ctx, Source_PlanAction_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *sourceClient) ExecuteAction(ctx context.Context, in *ExecuteActionRequest, opts ...grpc.CallOption) (*ExecuteActionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExecuteActionResponse)
+	err := c.cc.Invoke(ctx, Source_ExecuteAction_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // SourceServer is the server API for Source service.
 // All implementations must embed UnimplementedSourceServer
 // for forward compatibility.
@@ -142,6 +170,12 @@ type SourceServer interface {
 	// implement Querier respond with UNIMPLEMENTED.
 	PlanQuery(context.Context, *PlanQueryRequest) (*PlanQueryResponse, error)
 	ExecuteQuery(*ExecuteQueryRequest, grpc.ServerStreamingServer[ExecuteQueryChunk]) error
+	// PlanAction and ExecuteAction are optional; plugins whose source does
+	// not implement Actor respond with UNIMPLEMENTED. The action manifest
+	// travels in GetMeta, so a host learns what a plugin can do without
+	// calling either.
+	PlanAction(context.Context, *PlanActionRequest) (*PlanActionResponse, error)
+	ExecuteAction(context.Context, *ExecuteActionRequest) (*ExecuteActionResponse, error)
 	mustEmbedUnimplementedSourceServer()
 }
 
@@ -169,6 +203,12 @@ func (UnimplementedSourceServer) PlanQuery(context.Context, *PlanQueryRequest) (
 }
 func (UnimplementedSourceServer) ExecuteQuery(*ExecuteQueryRequest, grpc.ServerStreamingServer[ExecuteQueryChunk]) error {
 	return status.Error(codes.Unimplemented, "method ExecuteQuery not implemented")
+}
+func (UnimplementedSourceServer) PlanAction(context.Context, *PlanActionRequest) (*PlanActionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PlanAction not implemented")
+}
+func (UnimplementedSourceServer) ExecuteAction(context.Context, *ExecuteActionRequest) (*ExecuteActionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ExecuteAction not implemented")
 }
 func (UnimplementedSourceServer) mustEmbedUnimplementedSourceServer() {}
 func (UnimplementedSourceServer) testEmbeddedByValue()                {}
@@ -292,6 +332,42 @@ func _Source_ExecuteQuery_Handler(srv interface{}, stream grpc.ServerStream) err
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type Source_ExecuteQueryServer = grpc.ServerStreamingServer[ExecuteQueryChunk]
 
+func _Source_PlanAction_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PlanActionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServer).PlanAction(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Source_PlanAction_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServer).PlanAction(ctx, req.(*PlanActionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Source_ExecuteAction_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ExecuteActionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SourceServer).ExecuteAction(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Source_ExecuteAction_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SourceServer).ExecuteAction(ctx, req.(*ExecuteActionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Source_ServiceDesc is the grpc.ServiceDesc for Source service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -318,6 +394,14 @@ var Source_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PlanQuery",
 			Handler:    _Source_PlanQuery_Handler,
+		},
+		{
+			MethodName: "PlanAction",
+			Handler:    _Source_PlanAction_Handler,
+		},
+		{
+			MethodName: "ExecuteAction",
+			Handler:    _Source_ExecuteAction_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

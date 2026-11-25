@@ -30,6 +30,18 @@ type ServeConfig struct {
 func Serve(config *ServeConfig) {
 	_, config.Meta.SupportsDataPreview = config.Source.(DataFetcher)
 	_, config.Meta.SupportsQuery = config.Source.(Querier)
+	config.Meta.SupportsActions, config.Meta.Actions, config.Meta.ActionsDigest = false, nil, ""
+	if actor, ok := config.Source.(Actor); ok {
+		// The manifest is captured once, here, and every request is
+		// checked against this copy. A plugin with a malformed one does
+		// not start at all, rather than serving actions nobody can bound.
+		specs := actor.Actions()
+		if err := ValidateManifest(specs); err != nil {
+			fmt.Fprintf(os.Stderr, "invalid action manifest: %v\n", err)
+			os.Exit(1)
+		}
+		config.Meta.SupportsActions, config.Meta.Actions, config.Meta.ActionsDigest = true, specs, ManifestDigest(specs)
+	}
 	config.Meta.ProtocolVersion = ProtocolVersion
 
 	if len(os.Args) > 1 && os.Args[1] == DumpMetadataFlag {

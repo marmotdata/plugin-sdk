@@ -123,6 +123,32 @@ func (b Binary) Query(ctx context.Context, config pluginsdk.RawConfig, req plugi
 	}
 }
 
+// PlanAction launches the binary and plans an action over the wire.
+// Plugins whose Source does not implement Actor fail with an
+// Unimplemented gRPC status.
+func (b Binary) PlanAction(ctx context.Context, config pluginsdk.RawConfig, req pluginsdk.ActionRequest) (*pluginsdk.ActionPlan, error) {
+	process, err := b.open()
+	if err != nil {
+		return nil, err
+	}
+	defer process.Kill()
+
+	return process.Source.PlanAction(ctx, config, req)
+}
+
+// ExecuteAction launches the binary and executes an action over the wire,
+// in a process of its own like every other call, so a plugin cannot carry
+// anything from its plan to its execution but the precondition.
+func (b Binary) ExecuteAction(ctx context.Context, config pluginsdk.RawConfig, req pluginsdk.ActionRequest) (*pluginsdk.ActionResult, error) {
+	process, err := b.open()
+	if err != nil {
+		return nil, err
+	}
+	defer process.Kill()
+
+	return process.Source.ExecuteAction(ctx, config, req)
+}
+
 func (b Binary) open() (*pluginsdk.PluginProcess, error) {
 	sum, err := pluginsdk.HashBinary(b.Path)
 	if err != nil {

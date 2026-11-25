@@ -422,3 +422,166 @@ func (s *grpcQueryStream) Close() error {
 	s.cancel()
 	return s.stop()
 }
+
+func (s *grpcServer) PlanAction(ctx context.Context, req *proto.PlanActionRequest) (*proto.PlanActionResponse, error) {
+	actor, config, actionReq, ctx, err := s.prepareAction(ctx, req.ConfigJson, req.ActionJson, req.IdentityTokenFile, false)
+	if err != nil {
+		return nil, err
+	}
+
+	plan, err := actor.PlanAction(ctx, config, actionReq)
+	if err != nil {
+		return nil, err
+	}
+	// A plan with no precondition could never bind an execution to what
+	// was previewed, so it is a plugin bug rather than a plan.
+	if plan == nil || plan.Precondition == "" {
+		return nil, fmt.Errorf("plugin returned a plan for %s without a precondition", actionReq.Action)
+	}
+
+	data, err := json.Marshal(plan)
+	if err != nil {
+		return nil, fmt.Errorf("marshaling action plan: %w", err)
+	}
+	return &proto.PlanActionResponse{PlanJson: data}, nil
+}
+
+func (s *grpcServer) ExecuteAction(ctx context.Context, req *proto.ExecuteActionRequest) (*proto.ExecuteActionResponse, error) {
+	actor, config, actionReq, ctx, err := s.prepareAction(ctx, req.ConfigJson, req.ActionJson, req.IdentityTokenFile, true)
+	if err != nil {
+		return nil, err
+	}
+
+	result, err := actor.ExecuteAction(ctx, config, actionReq)
+	if err != nil {
+		return nil, err
+	}
+	if result == nil {
+		return nil, fmt.Errorf("plugin returned no result for %s", actionReq.Action)
+	}
+	checkUndo(s.meta.Actions, s.actionSpec(actionReq.Action), result)
+
+	data, err := json.Marshal(result)
+	if err != nil {
+		return nil, fmt.Errorf("marshaling action result: %w", err)
+	}
+	return &proto.ExecuteActionResponse{ResultJson: data}, nil
+}
+
+// prepareAction is the gate every action passes before the plugin sees it:
+// the request is checked against the manifest Serve captured at start, not
+// one the plugin could return differently now, its parameters are
+// normalised, DryRun is set by which RPC this is, and Validate runs for the
+// same reason it does in Discover.
+func (s *grpcServer) prepareAction(ctx context.Context, configJSON, actionJSON []byte, tokenFile string, execute bool) (Actor, RawConfig, ActionRequest, context.Context, error) {
+	actor, ok := s.source.(Actor)
+	if !ok {
+		return nil, nil, ActionRequest{}, ctx, status.Error(codes.Unimplemented, "plugin does not support actions")
+	}
+
+	var config RawConfig
+	if err := json.Unmarshal(configJSON, &config); err != nil {
+		return nil, nil, ActionRequest{}, ctx, fmt.Errorf("unmarshaling config: %w", err)
+	}
+	var req ActionRequest
+	if err := json.Unmarshal(actionJSON, &req); err != nil {
+		return nil, nil, ActionRequest{}, ctx, fmt.Errorf("unmarshaling action request: %w", err)
+	}
+
+	spec, err := CheckActionRequest(s.meta.Actions, req, execute)
+	if err != nil {
+		return nil, nil, ActionRequest{}, ctx, status.Error(codes.InvalidArgument, err.Error())
+	}
+	req.Params = normalizeParams(spec, req.Params)
+	req.DryRun = !execute
+
+	validated, err := s.validate(config)
+	if err != nil {
+		return nil, nil, ActionRequest{}, ctx, err
+	}
+	if validated == nil {
+		validated = config
+	}
+	ctx, err = withIdentity(ctx, validated, tokenFile)
+	if err != nil {
+		return nil, nil, ActionRequest{}, ctx, err
+	}
+	return actor, config, req, ctx, nil
+}
+
+func (s *grpcServer) actionSpec(name string) ActionSpec {
+	for _, spec := range s.meta.Actions {
+		if spec.Name == name {
+			return spec
+		}
+	}
+	return ActionSpec{}
+}
+
+func (c *grpcClient) PlanAction(ctx context.Context, config RawConfig, req ActionRequest) (*ActionPlan, error) {
+	var plan ActionPlan
+	err := c.callAction(ctx, config, req, func(configData, actionData []byte, tokenFile string) ([]byte, error) {
+		resp, err := c.client.PlanAction(ctx, &proto.PlanActionRequest{
+			ConfigJson:        configData,
+			ActionJson:        actionData,
+			IdentityTokenFile: tokenFile,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return resp.PlanJson, nil
+	}, &plan)
+	if err != nil {
+		return nil, err
+	}
+	return &plan, nil
+}
+
+func (c *grpcClient) ExecuteAction(ctx context.Context, config RawConfig, req ActionRequest) (*ActionResult, error) {
+	var result ActionResult
+	err := c.callAction(ctx, config, req, func(configData, actionData []byte, tokenFile string) ([]byte, error) {
+		resp, err := c.client.ExecuteAction(ctx, &proto.ExecuteActionRequest{
+			ConfigJson:        configData,
+			ActionJson:        actionData,
+			IdentityTokenFile: tokenFile,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return resp.ResultJson, nil
+	}, &result)
+	if err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// callAction encodes an action call, holds the identity token for its
+// length and decodes the reply into out.
+func (c *grpcClient) callAction(ctx context.Context, config RawConfig, req ActionRequest, call func(configData, actionData []byte, tokenFile string) ([]byte, error), out any) error {
+	configData, err := json.Marshal(config)
+	if err != nil {
+		return fmt.Errorf("marshaling config: %w", err)
+	}
+	actionData, err := json.Marshal(req)
+	if err != nil {
+		return fmt.Errorf("marshaling action request: %w", err)
+	}
+
+	tokenFile, stop, err := identityFor(ctx, config)
+	if err != nil {
+		return err
+	}
+	data, err := call(configData, actionData, tokenFile)
+	if stopErr := stop(); stopErr != nil && err != nil {
+		err = fmt.Errorf("%w (%v)", err, stopErr)
+	}
+	if err != nil {
+		return err
+	}
+
+	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("unmarshaling action reply: %w", err)
+	}
+	return nil
+}

@@ -1,0 +1,590 @@
+package pluginsdk
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"math"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// Actor is an optional Source extension for plugins that change the systems
+// they catalogue rather than only read them. Actions are typed and
+// allow-listed: the manifest Actions returns is the whole of what the plugin
+// can do, a caller only picks one and fills its declared parameters, and
+// there is never a free-form command.
+//
+// Actions runs once, when Serve starts, and must return the same manifest on
+// every call: hosts pin it by ManifestDigest, so a manifest that varied with
+// config or time would never match what was approved.
+//
+// PlanAction is a dry run and must have no side effects for any input: hosts
+// plan before deciding whether the caller may act at all. It returns what
+// would change and a Precondition naming the exact state it looked at.
+// ExecuteAction must refuse when that state has moved on, so what runs is
+// what was previewed.
+//
+// Serve checks every request against the manifest (ValidateParams, the
+// origin and identity stamps, a precondition on execute) before either
+// method sees it, so a plugin cannot forget to. Plugins whose Source
+// implements Actor are surfaced via Meta.SupportsActions.
+type Actor interface {
+	Actions() []ActionSpec
+	PlanAction(ctx context.Context, config RawConfig, req ActionRequest) (*ActionPlan, error)
+	ExecuteAction(ctx context.Context, config RawConfig, req ActionRequest) (*ActionResult, error)
+}
+
+// TargetKind names the kind of object an action changes, as
+// "<technology>/<kind>" in lower case, such as "kubernetes/deployment", so
+// policy can scope actions by what they touch without knowing the plugin.
+type TargetKind string
+
+// Reversibility says whether an action's effect can be taken back.
+type Reversibility string
+
+const (
+	// ReversibilityReversible actions have an Inverse that restores the
+	// previous state, and ExecuteAction returns it filled in as Undo.
+	ReversibilityReversible Reversibility = "reversible"
+	// ReversibilitySelfHealing actions disturb a system that returns to
+	// the same steady state by itself, such as restarting a workload.
+	ReversibilitySelfHealing Reversibility = "self_healing"
+	// ReversibilityIrreversible actions cannot be undone.
+	ReversibilityIrreversible Reversibility = "irreversible"
+)
+
+// RiskTier ranks how much harm an action can do, for policy to gate on.
+type RiskTier int
+
+const (
+	// RiskBounded is reversible and limited in effect.
+	RiskBounded RiskTier = 1
+	// RiskCostly is irreversible, or reversible but able to cause an
+	// outage or spend money, such as scaling to zero or to many replicas.
+	RiskCostly RiskTier = 2
+	// RiskDestructive can destroy production state.
+	RiskDestructive RiskTier = 3
+)
+
+// ParamType is the type of one action parameter. There is deliberately no
+// object, list or free text type: every value is a scalar the manifest bounds.
+type ParamType string
+
+const (
+	ParamString ParamType = "string"
+	ParamInt    ParamType = "int"
+	ParamBool   ParamType = "bool"
+	ParamEnum   ParamType = "enum"
+)
+
+// MaxStringParamLength caps every string parameter, whatever its MaxLength,
+// so no parameter can carry a payload.
+const MaxStringParamLength = 1024
+
+// ActionSpec declares one action. Every field is part of the manifest digest,
+// so a field added here must be omitempty or every existing digest changes.
+type ActionSpec struct {
+	// Name is the action's identifier, snake_case, such as "scale".
+	Name string `json:"name"`
+	// Version is bumped whenever the action's meaning changes, so a policy
+	// written against one version does not silently cover the next.
+	Version     int    `json:"version"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	// Targets lists every kind of object the action can change.
+	Targets       []TargetKind  `json:"targets"`
+	Params        []ActionParam `json:"params,omitempty"`
+	Reversibility Reversibility `json:"reversibility"`
+	Risk          RiskTier      `json:"risk"`
+	// Inverse names the action that undoes this one, and is set exactly
+	// when Reversibility is ReversibilityReversible.
+	Inverse string `json:"inverse,omitempty"`
+}
+
+// ActionParam declares one typed, bounded parameter. An int needs Min and
+// Max, a string needs MaxLength and may set Pattern, which must match the
+// whole value, and an enum needs Enum.
+type ActionParam struct {
+	Name        string    `json:"name"`
+	Description string    `json:"description"`
+	Type        ParamType `json:"type"`
+	Required    bool      `json:"required,omitempty"`
+	Min         int64     `json:"min,omitempty"`
+	Max         int64     `json:"max,omitempty"`
+	MaxLength   int       `json:"max_length,omitempty"`
+	Pattern     string    `json:"pattern,omitempty"`
+	Enum        []string  `json:"enum,omitempty"`
+}
+
+// ActionRequest asks a plugin to plan or execute one action.
+type ActionRequest struct {
+	Action string         `json:"action"`
+	Params map[string]any `json:"params,omitempty"`
+	// Identity is the acting principal's audit subject, such as
+	// "user:alice@example.com".
+	Identity string `json:"identity"`
+	// Origin is what asked for the action, such as "task_run:<uuid>". The
+	// plugin stamps it on every change and call it makes, so a change in
+	// the target system can be traced back to the run that made it.
+	Origin string `json:"origin"`
+	// Precondition is the token from the ActionPlan being executed.
+	// ExecuteAction refuses to run without one, and the plugin refuses
+	// when the target's state no longer matches it.
+	Precondition string `json:"precondition,omitempty"`
+	// DryRun is set by Serve: true for PlanAction and false for
+	// ExecuteAction, whatever the caller sent, so a plugin sharing code
+	// between the two can branch on it. ExecuteAction refuses a request
+	// that asks for a dry run rather than quietly running it for real.
+	DryRun bool `json:"dry_run,omitempty"`
+}
+
+// ActionPlan is what an action would do. Before and After hold only the
+// fields that change, Diff renders the same change for people, and
+// Precondition binds a later execution to the state this plan looked at.
+type ActionPlan struct {
+	// Target identifies the object, such as "deployment/payments/api".
+	Target     string          `json:"target"`
+	TargetKind TargetKind      `json:"target_kind"`
+	Summary    string          `json:"summary"`
+	Before     json.RawMessage `json:"before,omitempty"`
+	After      json.RawMessage `json:"after,omitempty"`
+	Diff       string          `json:"diff,omitempty"`
+	// Precondition is opaque to the host, such as a resourceVersion.
+	Precondition string   `json:"precondition"`
+	Warnings     []string `json:"warnings,omitempty"`
+}
+
+// ActionResult is what an executed action did. Undo is the inverse action
+// with its parameters filled in, ready to plan, or nil when the action is not
+// reversible; it carries no identity, origin or precondition, which whoever
+// undoes it supplies.
+type ActionResult struct {
+	Target     string          `json:"target"`
+	TargetKind TargetKind      `json:"target_kind"`
+	Summary    string          `json:"summary"`
+	Before     json.RawMessage `json:"before,omitempty"`
+	After      json.RawMessage `json:"after,omitempty"`
+	Undo       *ActionRequest  `json:"undo,omitempty"`
+	Warnings   []string        `json:"warnings,omitempty"`
+}
+
+// StringParam returns a string or enum parameter, or "" when it is absent.
+func (r ActionRequest) StringParam(name string) string {
+	s, _ := r.Params[name].(string)
+	return s
+}
+
+// IntParam returns an int parameter and whether it was set.
+func (r ActionRequest) IntParam(name string) (int64, bool) {
+	n, err := toInt(r.Params[name])
+	return n, err == nil
+}
+
+// BoolParam returns a bool parameter, or false when it is absent.
+func (r ActionRequest) BoolParam(name string) bool {
+	b, _ := r.Params[name].(bool)
+	return b
+}
+
+var (
+	// identifierPattern is the shape of action and parameter names: they
+	// end up in policy files, audit logs and annotations.
+	identifierPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+	targetKindPattern = regexp.MustCompile(`^[a-z0-9]+/[a-z0-9]+$`)
+)
+
+// maxStampLength bounds Identity, Origin and Precondition.
+const maxStampLength = 256
+
+// ValidateManifest checks a plugin's action manifest: unique, well-formed
+// names, valid reversibility and risk, an inverse exactly for reversible
+// actions that names an action in the same manifest, and every parameter
+// typed and bounded. Serve refuses to start a plugin whose manifest fails.
+func ValidateManifest(specs []ActionSpec) error {
+	names := make(map[string]bool, len(specs))
+	for _, spec := range specs {
+		if !identifierPattern.MatchString(spec.Name) {
+			return fmt.Errorf("action name %q must be snake_case, at most 63 characters", spec.Name)
+		}
+		if names[spec.Name] {
+			return fmt.Errorf("action %q is declared twice", spec.Name)
+		}
+		names[spec.Name] = true
+	}
+
+	for _, spec := range specs {
+		if err := validateSpec(spec, names); err != nil {
+			return fmt.Errorf("action %q: %w", spec.Name, err)
+		}
+	}
+	return nil
+}
+
+func validateSpec(spec ActionSpec, names map[string]bool) error {
+	if spec.Version < 1 {
+		return fmt.Errorf("version must be at least 1")
+	}
+	if spec.Title == "" || spec.Description == "" {
+		return fmt.Errorf("title and description are required")
+	}
+	if len(spec.Targets) == 0 {
+		return fmt.Errorf("at least one target kind is required")
+	}
+	for _, t := range spec.Targets {
+		if !targetKindPattern.MatchString(string(t)) {
+			return fmt.Errorf("target kind %q must look like \"kubernetes/deployment\"", t)
+		}
+	}
+	if spec.Risk < RiskBounded || spec.Risk > RiskDestructive {
+		return fmt.Errorf("risk must be 1, 2 or 3")
+	}
+
+	switch spec.Reversibility {
+	case ReversibilityReversible:
+		if spec.Inverse == "" {
+			return fmt.Errorf("a reversible action must name its inverse")
+		}
+		if !names[spec.Inverse] {
+			return fmt.Errorf("inverse %q is not in the manifest", spec.Inverse)
+		}
+	case ReversibilitySelfHealing, ReversibilityIrreversible:
+		if spec.Inverse != "" {
+			return fmt.Errorf("only a reversible action has an inverse")
+		}
+		// Something that cannot be taken back is never the lowest tier.
+		if spec.Reversibility == ReversibilityIrreversible && spec.Risk < RiskCostly {
+			return fmt.Errorf("an irreversible action must be risk 2 or higher")
+		}
+	default:
+		return fmt.Errorf("reversibility %q is not one of reversible, self_healing, irreversible", spec.Reversibility)
+	}
+
+	seen := make(map[string]bool, len(spec.Params))
+	for _, p := range spec.Params {
+		if !identifierPattern.MatchString(p.Name) {
+			return fmt.Errorf("parameter name %q must be snake_case, at most 63 characters", p.Name)
+		}
+		if seen[p.Name] {
+			return fmt.Errorf("parameter %q is declared twice", p.Name)
+		}
+		seen[p.Name] = true
+		if err := validateParamSpec(p); err != nil {
+			return fmt.Errorf("parameter %q: %w", p.Name, err)
+		}
+	}
+	return nil
+}
+
+func validateParamSpec(p ActionParam) error {
+	if p.Description == "" {
+		return fmt.Errorf("description is required")
+	}
+	// Each type takes only its own bounds, so a manifest never declares a
+	// bound that ValidateParams silently ignores.
+	stringBounds := p.MaxLength != 0 || p.Pattern != ""
+	intBounds := p.Min != 0 || p.Max != 0
+	switch p.Type {
+	case ParamString:
+		if intBounds || len(p.Enum) > 0 {
+			return fmt.Errorf("a string takes max_length and pattern only")
+		}
+		if p.MaxLength < 1 || p.MaxLength > MaxStringParamLength {
+			return fmt.Errorf("max_length must be between 1 and %d", MaxStringParamLength)
+		}
+		if p.Pattern != "" {
+			if _, err := regexp.Compile(p.Pattern); err != nil {
+				return fmt.Errorf("pattern does not compile: %w", err)
+			}
+		}
+	case ParamInt:
+		if stringBounds || len(p.Enum) > 0 {
+			return fmt.Errorf("an int takes min and max only")
+		}
+		if p.Min > p.Max {
+			return fmt.Errorf("min %d is above max %d", p.Min, p.Max)
+		}
+		// Hosts and plugins pass parameters as JSON, whose numbers are
+		// float64 to most decoders.
+		if p.Min < -maxSafeInt || p.Max > maxSafeInt {
+			return fmt.Errorf("bounds must fit in a float64 exactly")
+		}
+	case ParamBool:
+		if stringBounds || intBounds || len(p.Enum) > 0 {
+			return fmt.Errorf("a bool takes no bounds")
+		}
+	case ParamEnum:
+		if stringBounds || intBounds {
+			return fmt.Errorf("an enum takes enum values only")
+		}
+		if len(p.Enum) == 0 {
+			return fmt.Errorf("an enum needs at least one value")
+		}
+		for i, v := range p.Enum {
+			if v == "" || len(v) > MaxStringParamLength || hasControl(v) {
+				return fmt.Errorf("enum value %q is empty, too long or has control characters", v)
+			}
+			if slices.Contains(p.Enum[:i], v) {
+				return fmt.Errorf("enum value %q is listed twice", v)
+			}
+		}
+	default:
+		return fmt.Errorf("type %q is not one of string, int, bool, enum", p.Type)
+	}
+	return nil
+}
+
+// maxSafeInt is the largest integer a float64 holds exactly.
+const maxSafeInt = 1<<53 - 1
+
+// ValidateParams checks params against an action's declared parameters:
+// every required one present, nothing undeclared, each value of its declared
+// type and within its bounds. Hosts call it before asking for a plan and
+// Serve calls it again in the plugin, so neither side trusts the other.
+func ValidateParams(spec ActionSpec, params map[string]any) error {
+	var errs []ValidationError
+
+	declared := make(map[string]ActionParam, len(spec.Params))
+	for _, p := range spec.Params {
+		declared[p.Name] = p
+	}
+
+	unknown := make([]string, 0)
+	for name := range params {
+		if _, ok := declared[name]; !ok {
+			unknown = append(unknown, name)
+		}
+	}
+	slices.Sort(unknown)
+	for _, name := range unknown {
+		errs = append(errs, ValidationError{Field: name, Message: "is not a parameter of " + spec.Name})
+	}
+
+	for _, p := range spec.Params {
+		v, present := params[p.Name]
+		if !present {
+			if p.Required {
+				errs = append(errs, ValidationError{Field: p.Name, Message: "is required"})
+			}
+			continue
+		}
+		if err := checkParam(p, v); err != nil {
+			errs = append(errs, ValidationError{Field: p.Name, Message: err.Error()})
+		}
+	}
+
+	if len(errs) > 0 {
+		return ValidationErrors{Errors: errs}
+	}
+	return nil
+}
+
+func checkParam(p ActionParam, v any) error {
+	switch p.Type {
+	case ParamString:
+		s, ok := v.(string)
+		if !ok {
+			return fmt.Errorf("must be a string")
+		}
+		if len(s) > p.MaxLength {
+			return fmt.Errorf("must be at most %d bytes", p.MaxLength)
+		}
+		if !utf8.ValidString(s) || hasControl(s) {
+			return fmt.Errorf("must be valid UTF-8 without control characters")
+		}
+		if p.Pattern != "" {
+			// Anchored here rather than trusted to the author, so a
+			// pattern written as "[a-z]+" cannot pass "ok; rm -rf".
+			re, err := regexp.Compile(`^(?:` + p.Pattern + `)$`)
+			if err != nil {
+				return fmt.Errorf("pattern does not compile: %w", err)
+			}
+			if !re.MatchString(s) {
+				return fmt.Errorf("must match %s", p.Pattern)
+			}
+		}
+	case ParamEnum:
+		s, ok := v.(string)
+		if !ok || !slices.Contains(p.Enum, s) {
+			return fmt.Errorf("must be one of %s", strings.Join(p.Enum, ", "))
+		}
+	case ParamBool:
+		if _, ok := v.(bool); !ok {
+			return fmt.Errorf("must be a bool")
+		}
+	case ParamInt:
+		n, err := toInt(v)
+		if err != nil {
+			return err
+		}
+		if n < p.Min || n > p.Max {
+			return fmt.Errorf("must be between %d and %d", p.Min, p.Max)
+		}
+	default:
+		return fmt.Errorf("has undeclared type %q", p.Type)
+	}
+	return nil
+}
+
+// toInt accepts the shapes an integer takes after a JSON round trip, and
+// refuses fractions and strings rather than truncating or parsing them.
+func toInt(v any) (int64, error) {
+	switch n := v.(type) {
+	case int:
+		return int64(n), nil
+	case int32:
+		return int64(n), nil
+	case int64:
+		return n, nil
+	case float64:
+		if n != math.Trunc(n) || math.Abs(n) > maxSafeInt {
+			return 0, fmt.Errorf("must be a whole number")
+		}
+		return int64(n), nil
+	case json.Number:
+		i, err := strconv.ParseInt(string(n), 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("must be a whole number")
+		}
+		return i, nil
+	default:
+		return 0, fmt.Errorf("must be a whole number")
+	}
+}
+
+// normalizeParams rewrites ints to int64 after ValidateParams has passed, so
+// a plugin sees one type whatever decoder the host used.
+func normalizeParams(spec ActionSpec, params map[string]any) map[string]any {
+	out := make(map[string]any, len(params))
+	for _, p := range spec.Params {
+		v, ok := params[p.Name]
+		if !ok {
+			continue
+		}
+		if p.Type == ParamInt {
+			v, _ = toInt(v)
+		}
+		out[p.Name] = v
+	}
+	return out
+}
+
+func hasControl(s string) bool {
+	return strings.IndexFunc(s, unicode.IsControl) >= 0
+}
+
+// checkStamp bounds the values a plugin writes into audit trails, headers
+// and annotations: printable ASCII with no spaces, so none can split a
+// header or a log line.
+func checkStamp(field, v string, required bool) error {
+	if v == "" {
+		if required {
+			return fmt.Errorf("%s is required", field)
+		}
+		return nil
+	}
+	if len(v) > maxStampLength {
+		return fmt.Errorf("%s must be at most %d characters", field, maxStampLength)
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < 0x21 || v[i] > 0x7e {
+			return fmt.Errorf("%s must be printable ASCII without spaces", field)
+		}
+	}
+	return nil
+}
+
+// CheckActionRequest is everything Serve checks before a plugin sees a
+// request: the action is in the manifest, its parameters validate, and it
+// carries an identity and origin. Executing also needs a precondition and
+// must not ask for a dry run. Hosts can call it to refuse early.
+func CheckActionRequest(specs []ActionSpec, req ActionRequest, execute bool) (ActionSpec, error) {
+	i := slices.IndexFunc(specs, func(s ActionSpec) bool { return s.Name == req.Action })
+	if i < 0 {
+		return ActionSpec{}, fmt.Errorf("action %q is not in the plugin's manifest", req.Action)
+	}
+	spec := specs[i]
+
+	if err := checkStamp("identity", req.Identity, true); err != nil {
+		return spec, err
+	}
+	if err := checkStamp("origin", req.Origin, true); err != nil {
+		return spec, err
+	}
+	if err := checkStamp("precondition", req.Precondition, execute); err != nil {
+		return spec, err
+	}
+	if execute && req.DryRun {
+		return spec, fmt.Errorf("execute was asked for a dry run: plan the action instead")
+	}
+	if err := ValidateParams(spec, req.Params); err != nil {
+		return spec, fmt.Errorf("parameters of %s: %w", spec.Name, err)
+	}
+	return spec, nil
+}
+
+// checkUndo vets the Undo a plugin returned, after the action has already
+// run. A bad one is dropped with a warning rather than failing the call,
+// which would report a change that happened as one that did not.
+func checkUndo(specs []ActionSpec, spec ActionSpec, result *ActionResult) {
+	if spec.Reversibility != ReversibilityReversible {
+		if result.Undo != nil {
+			result.Undo = nil
+			result.Warnings = append(result.Warnings, "the plugin returned an undo for an action it declares not reversible; it was dropped")
+		}
+		return
+	}
+	if result.Undo == nil {
+		result.Warnings = append(result.Warnings, "the plugin returned no undo for a reversible action")
+		return
+	}
+
+	undo := ActionRequest{Action: result.Undo.Action, Params: result.Undo.Params}
+	inverse := slices.IndexFunc(specs, func(s ActionSpec) bool { return s.Name == undo.Action })
+	if undo.Action != spec.Inverse || inverse < 0 {
+		result.Undo = nil
+		result.Warnings = append(result.Warnings, fmt.Sprintf("the plugin's undo was not the declared inverse %q; it was dropped", spec.Inverse))
+		return
+	}
+	if err := ValidateParams(specs[inverse], undo.Params); err != nil {
+		result.Undo = nil
+		result.Warnings = append(result.Warnings, fmt.Sprintf("the plugin's undo had invalid parameters and was dropped: %v", err))
+		return
+	}
+	undo.Params = normalizeParams(specs[inverse], undo.Params)
+	result.Undo = &undo
+}
+
+// manifestFormat versions the canonical encoding ManifestDigest hashes, so a
+// change to that encoding is a visible change of digest rather than a
+// silent collision with an old one.
+const manifestFormat = 1
+
+// ManifestDigest returns "sha256:<hex>" over a canonical JSON encoding of the
+// manifest, sorted by action name, so a runner can pin the exact set of
+// actions it approved and notice any change to them, down to one bound.
+func ManifestDigest(specs []ActionSpec) string {
+	sorted := slices.Clone(specs)
+	slices.SortFunc(sorted, func(a, b ActionSpec) int { return strings.Compare(a.Name, b.Name) })
+	if sorted == nil {
+		sorted = []ActionSpec{}
+	}
+
+	// encoding/json writes struct fields in declaration order and these
+	// types hold no maps, so the encoding is stable.
+	data, err := json.Marshal(struct {
+		Format  int          `json:"format"`
+		Actions []ActionSpec `json:"actions"`
+	}{manifestFormat, sorted})
+	if err != nil {
+		panic(fmt.Sprintf("encoding an action manifest: %v", err))
+	}
+	sum := sha256.Sum256(data)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}

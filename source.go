@@ -71,9 +71,10 @@ type QueryResultChunk struct {
 // the asset kinds the plugin produces (e.g. "Assets", "Lineage", "Run
 // History"). AssetSchemas documents the metadata the plugin attaches to
 // the assets it discovers; build them with AssetSchemaOf.
-// SupportsDataPreview and SupportsQuery are set by Serve when the
-// plugin's Source implements DataFetcher or Querier; plugin authors
-// never set them.
+// SupportsDataPreview, SupportsQuery and SupportsActions are set by Serve
+// when the plugin's Source implements DataFetcher, Querier or Actor, and
+// Serve fills Actions and ActionsDigest from an Actor's manifest; plugin
+// authors never set any of them.
 //
 // MarmotVersion is the semver constraint on the Marmot releases the plugin works with, e.g. ">=0.14.0"; leave it empty to support every release that speaks ProtocolVersion. Prefer a lower bound only: a breaking change to the host interface is a protocol bump, not an upper bound. ProtocolVersion is set by Serve.
 type Meta struct {
@@ -88,6 +89,9 @@ type Meta struct {
 	AssetSchemas        []AssetSchema `json:"asset_schemas,omitempty"`
 	SupportsDataPreview bool          `json:"supports_data_preview,omitempty"`
 	SupportsQuery       bool          `json:"supports_query,omitempty"`
+	SupportsActions     bool          `json:"supports_actions,omitempty"`
+	Actions             []ActionSpec  `json:"actions,omitempty"`
+	ActionsDigest       string        `json:"actions_digest,omitempty"`
 	MarmotVersion       string        `json:"marmot_version,omitempty"`
 	ProtocolVersion     int           `json:"protocol_version,omitempty"`
 	// IdentityScope says how the systems this plugin reads are told apart,

@@ -11,7 +11,9 @@ import (
 
 // ProtocolVersion is the Marmot plugin protocol version. Bump it on
 // breaking changes to the wire protocol; the go-plugin handshake
-// rejects plugins built against a different version.
+// rejects plugins built against a different version. A new optional RPC
+// is not one: an older plugin answers it with UNIMPLEMENTED and an older
+// host never calls it, and the Supports flags in Meta say which is which.
 const ProtocolVersion = 1
 
 // PluginSetName is the key under which the source plugin is registered
@@ -30,10 +32,12 @@ var Handshake = goplugin.HandshakeConfig{
 
 // RemoteSource is the host-facing view of a plugin process. It mirrors
 // Source but is context-aware and exposes the plugin's metadata.
-// FetchSampleData, PlanQuery and ExecuteQuery fail with an Unimplemented
-// gRPC status when the plugin's Source does not implement the matching
-// optional interface; hosts should check Meta.SupportsDataPreview and
-// Meta.SupportsQuery before calling them.
+// FetchSampleData, PlanQuery, ExecuteQuery, PlanAction and ExecuteAction
+// fail with an Unimplemented gRPC status when the plugin's Source does not
+// implement the matching optional interface; hosts should check
+// Meta.SupportsDataPreview, Meta.SupportsQuery and Meta.SupportsActions
+// before calling them. A request that fails CheckActionRequest in the
+// plugin fails with InvalidArgument.
 type RemoteSource interface {
 	GetMeta(ctx context.Context) (*Meta, error)
 	Validate(ctx context.Context, config RawConfig) (RawConfig, error)
@@ -41,6 +45,8 @@ type RemoteSource interface {
 	FetchSampleData(ctx context.Context, config RawConfig, a *Asset) ([]string, [][]any, error)
 	PlanQuery(ctx context.Context, config RawConfig, req QueryRequest) (*QueryPlan, error)
 	ExecuteQuery(ctx context.Context, config RawConfig, req QueryRequest) (QueryStream, error)
+	PlanAction(ctx context.Context, config RawConfig, req ActionRequest) (*ActionPlan, error)
+	ExecuteAction(ctx context.Context, config RawConfig, req ActionRequest) (*ActionResult, error)
 }
 
 // QueryStream delivers ExecuteQuery result chunks to the host. Recv

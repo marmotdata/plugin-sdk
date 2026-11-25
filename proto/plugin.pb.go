@@ -618,6 +618,222 @@ func (x *ExecuteQueryChunk) GetChunkJson() []byte {
 	return nil
 }
 
+type PlanActionRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// JSON-encoded raw plugin config
+	ConfigJson []byte `protobuf:"bytes,1,opt,name=config_json,json=configJson,proto3" json:"config_json,omitempty"`
+	// JSON-encoded pluginsdk.ActionRequest
+	ActionJson []byte `protobuf:"bytes,2,opt,name=action_json,json=actionJson,proto3" json:"action_json,omitempty"`
+	// As DiscoverRequest.identity_token_file.
+	IdentityTokenFile string `protobuf:"bytes,3,opt,name=identity_token_file,json=identityTokenFile,proto3" json:"identity_token_file,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *PlanActionRequest) Reset() {
+	*x = PlanActionRequest{}
+	mi := &file_plugin_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlanActionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlanActionRequest) ProtoMessage() {}
+
+func (x *PlanActionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_plugin_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlanActionRequest.ProtoReflect.Descriptor instead.
+func (*PlanActionRequest) Descriptor() ([]byte, []int) {
+	return file_plugin_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *PlanActionRequest) GetConfigJson() []byte {
+	if x != nil {
+		return x.ConfigJson
+	}
+	return nil
+}
+
+func (x *PlanActionRequest) GetActionJson() []byte {
+	if x != nil {
+		return x.ActionJson
+	}
+	return nil
+}
+
+func (x *PlanActionRequest) GetIdentityTokenFile() string {
+	if x != nil {
+		return x.IdentityTokenFile
+	}
+	return ""
+}
+
+type PlanActionResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// JSON-encoded pluginsdk.ActionPlan
+	PlanJson      []byte `protobuf:"bytes,1,opt,name=plan_json,json=planJson,proto3" json:"plan_json,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlanActionResponse) Reset() {
+	*x = PlanActionResponse{}
+	mi := &file_plugin_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlanActionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlanActionResponse) ProtoMessage() {}
+
+func (x *PlanActionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_plugin_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlanActionResponse.ProtoReflect.Descriptor instead.
+func (*PlanActionResponse) Descriptor() ([]byte, []int) {
+	return file_plugin_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *PlanActionResponse) GetPlanJson() []byte {
+	if x != nil {
+		return x.PlanJson
+	}
+	return nil
+}
+
+type ExecuteActionRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// JSON-encoded raw plugin config
+	ConfigJson []byte `protobuf:"bytes,1,opt,name=config_json,json=configJson,proto3" json:"config_json,omitempty"`
+	// JSON-encoded pluginsdk.ActionRequest
+	ActionJson []byte `protobuf:"bytes,2,opt,name=action_json,json=actionJson,proto3" json:"action_json,omitempty"`
+	// As DiscoverRequest.identity_token_file.
+	IdentityTokenFile string `protobuf:"bytes,3,opt,name=identity_token_file,json=identityTokenFile,proto3" json:"identity_token_file,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ExecuteActionRequest) Reset() {
+	*x = ExecuteActionRequest{}
+	mi := &file_plugin_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExecuteActionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExecuteActionRequest) ProtoMessage() {}
+
+func (x *ExecuteActionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_plugin_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExecuteActionRequest.ProtoReflect.Descriptor instead.
+func (*ExecuteActionRequest) Descriptor() ([]byte, []int) {
+	return file_plugin_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ExecuteActionRequest) GetConfigJson() []byte {
+	if x != nil {
+		return x.ConfigJson
+	}
+	return nil
+}
+
+func (x *ExecuteActionRequest) GetActionJson() []byte {
+	if x != nil {
+		return x.ActionJson
+	}
+	return nil
+}
+
+func (x *ExecuteActionRequest) GetIdentityTokenFile() string {
+	if x != nil {
+		return x.IdentityTokenFile
+	}
+	return ""
+}
+
+type ExecuteActionResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// JSON-encoded pluginsdk.ActionResult
+	ResultJson    []byte `protobuf:"bytes,1,opt,name=result_json,json=resultJson,proto3" json:"result_json,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExecuteActionResponse) Reset() {
+	*x = ExecuteActionResponse{}
+	mi := &file_plugin_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExecuteActionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExecuteActionResponse) ProtoMessage() {}
+
+func (x *ExecuteActionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_plugin_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExecuteActionResponse.ProtoReflect.Descriptor instead.
+func (*ExecuteActionResponse) Descriptor() ([]byte, []int) {
+	return file_plugin_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *ExecuteActionResponse) GetResultJson() []byte {
+	if x != nil {
+		return x.ResultJson
+	}
+	return nil
+}
+
 var File_plugin_proto protoreflect.FileDescriptor
 
 const file_plugin_proto_rawDesc = "" +
@@ -664,14 +880,34 @@ const file_plugin_proto_rawDesc = "" +
 	"\x13identity_token_file\x18\x03 \x01(\tR\x11identityTokenFile\"2\n" +
 	"\x11ExecuteQueryChunk\x12\x1d\n" +
 	"\n" +
-	"chunk_json\x18\x01 \x01(\fR\tchunkJson2\x9a\x04\n" +
+	"chunk_json\x18\x01 \x01(\fR\tchunkJson\"\x85\x01\n" +
+	"\x11PlanActionRequest\x12\x1f\n" +
+	"\vconfig_json\x18\x01 \x01(\fR\n" +
+	"configJson\x12\x1f\n" +
+	"\vaction_json\x18\x02 \x01(\fR\n" +
+	"actionJson\x12.\n" +
+	"\x13identity_token_file\x18\x03 \x01(\tR\x11identityTokenFile\"1\n" +
+	"\x12PlanActionResponse\x12\x1b\n" +
+	"\tplan_json\x18\x01 \x01(\fR\bplanJson\"\x88\x01\n" +
+	"\x14ExecuteActionRequest\x12\x1f\n" +
+	"\vconfig_json\x18\x01 \x01(\fR\n" +
+	"configJson\x12\x1f\n" +
+	"\vaction_json\x18\x02 \x01(\fR\n" +
+	"actionJson\x12.\n" +
+	"\x13identity_token_file\x18\x03 \x01(\tR\x11identityTokenFile\"8\n" +
+	"\x15ExecuteActionResponse\x12\x1f\n" +
+	"\vresult_json\x18\x01 \x01(\fR\n" +
+	"resultJson2\xd5\x05\n" +
 	"\x06Source\x12N\n" +
 	"\aGetMeta\x12 .marmot.plugin.v1.GetMetaRequest\x1a!.marmot.plugin.v1.GetMetaResponse\x12Q\n" +
 	"\bValidate\x12!.marmot.plugin.v1.ValidateRequest\x1a\".marmot.plugin.v1.ValidateResponse\x12Q\n" +
 	"\bDiscover\x12!.marmot.plugin.v1.DiscoverRequest\x1a\".marmot.plugin.v1.DiscoverResponse\x12f\n" +
 	"\x0fFetchSampleData\x12(.marmot.plugin.v1.FetchSampleDataRequest\x1a).marmot.plugin.v1.FetchSampleDataResponse\x12T\n" +
 	"\tPlanQuery\x12\".marmot.plugin.v1.PlanQueryRequest\x1a#.marmot.plugin.v1.PlanQueryResponse\x12\\\n" +
-	"\fExecuteQuery\x12%.marmot.plugin.v1.ExecuteQueryRequest\x1a#.marmot.plugin.v1.ExecuteQueryChunk0\x01B(Z&github.com/marmotdata/plugin-sdk/protob\x06proto3"
+	"\fExecuteQuery\x12%.marmot.plugin.v1.ExecuteQueryRequest\x1a#.marmot.plugin.v1.ExecuteQueryChunk0\x01\x12W\n" +
+	"\n" +
+	"PlanAction\x12#.marmot.plugin.v1.PlanActionRequest\x1a$.marmot.plugin.v1.PlanActionResponse\x12`\n" +
+	"\rExecuteAction\x12&.marmot.plugin.v1.ExecuteActionRequest\x1a'.marmot.plugin.v1.ExecuteActionResponseB(Z&github.com/marmotdata/plugin-sdk/protob\x06proto3"
 
 var (
 	file_plugin_proto_rawDescOnce sync.Once
@@ -685,7 +921,7 @@ func file_plugin_proto_rawDescGZIP() []byte {
 	return file_plugin_proto_rawDescData
 }
 
-var file_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_plugin_proto_goTypes = []any{
 	(*GetMetaRequest)(nil),          // 0: marmot.plugin.v1.GetMetaRequest
 	(*GetMetaResponse)(nil),         // 1: marmot.plugin.v1.GetMetaResponse
@@ -699,6 +935,10 @@ var file_plugin_proto_goTypes = []any{
 	(*PlanQueryResponse)(nil),       // 9: marmot.plugin.v1.PlanQueryResponse
 	(*ExecuteQueryRequest)(nil),     // 10: marmot.plugin.v1.ExecuteQueryRequest
 	(*ExecuteQueryChunk)(nil),       // 11: marmot.plugin.v1.ExecuteQueryChunk
+	(*PlanActionRequest)(nil),       // 12: marmot.plugin.v1.PlanActionRequest
+	(*PlanActionResponse)(nil),      // 13: marmot.plugin.v1.PlanActionResponse
+	(*ExecuteActionRequest)(nil),    // 14: marmot.plugin.v1.ExecuteActionRequest
+	(*ExecuteActionResponse)(nil),   // 15: marmot.plugin.v1.ExecuteActionResponse
 }
 var file_plugin_proto_depIdxs = []int32{
 	0,  // 0: marmot.plugin.v1.Source.GetMeta:input_type -> marmot.plugin.v1.GetMetaRequest
@@ -707,14 +947,18 @@ var file_plugin_proto_depIdxs = []int32{
 	6,  // 3: marmot.plugin.v1.Source.FetchSampleData:input_type -> marmot.plugin.v1.FetchSampleDataRequest
 	8,  // 4: marmot.plugin.v1.Source.PlanQuery:input_type -> marmot.plugin.v1.PlanQueryRequest
 	10, // 5: marmot.plugin.v1.Source.ExecuteQuery:input_type -> marmot.plugin.v1.ExecuteQueryRequest
-	1,  // 6: marmot.plugin.v1.Source.GetMeta:output_type -> marmot.plugin.v1.GetMetaResponse
-	3,  // 7: marmot.plugin.v1.Source.Validate:output_type -> marmot.plugin.v1.ValidateResponse
-	5,  // 8: marmot.plugin.v1.Source.Discover:output_type -> marmot.plugin.v1.DiscoverResponse
-	7,  // 9: marmot.plugin.v1.Source.FetchSampleData:output_type -> marmot.plugin.v1.FetchSampleDataResponse
-	9,  // 10: marmot.plugin.v1.Source.PlanQuery:output_type -> marmot.plugin.v1.PlanQueryResponse
-	11, // 11: marmot.plugin.v1.Source.ExecuteQuery:output_type -> marmot.plugin.v1.ExecuteQueryChunk
-	6,  // [6:12] is the sub-list for method output_type
-	0,  // [0:6] is the sub-list for method input_type
+	12, // 6: marmot.plugin.v1.Source.PlanAction:input_type -> marmot.plugin.v1.PlanActionRequest
+	14, // 7: marmot.plugin.v1.Source.ExecuteAction:input_type -> marmot.plugin.v1.ExecuteActionRequest
+	1,  // 8: marmot.plugin.v1.Source.GetMeta:output_type -> marmot.plugin.v1.GetMetaResponse
+	3,  // 9: marmot.plugin.v1.Source.Validate:output_type -> marmot.plugin.v1.ValidateResponse
+	5,  // 10: marmot.plugin.v1.Source.Discover:output_type -> marmot.plugin.v1.DiscoverResponse
+	7,  // 11: marmot.plugin.v1.Source.FetchSampleData:output_type -> marmot.plugin.v1.FetchSampleDataResponse
+	9,  // 12: marmot.plugin.v1.Source.PlanQuery:output_type -> marmot.plugin.v1.PlanQueryResponse
+	11, // 13: marmot.plugin.v1.Source.ExecuteQuery:output_type -> marmot.plugin.v1.ExecuteQueryChunk
+	13, // 14: marmot.plugin.v1.Source.PlanAction:output_type -> marmot.plugin.v1.PlanActionResponse
+	15, // 15: marmot.plugin.v1.Source.ExecuteAction:output_type -> marmot.plugin.v1.ExecuteActionResponse
+	8,  // [8:16] is the sub-list for method output_type
+	0,  // [0:8] is the sub-list for method input_type
 	0,  // [0:0] is the sub-list for extension type_name
 	0,  // [0:0] is the sub-list for extension extendee
 	0,  // [0:0] is the sub-list for field type_name
@@ -731,7 +975,7 @@ func file_plugin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_plugin_proto_rawDesc), len(file_plugin_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   12,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
