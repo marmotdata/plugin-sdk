@@ -103,6 +103,8 @@ type Meta struct {
 	IdentityScope IdentityScope `json:"identity_scope,omitempty"`
 	// Federates is true for a plugin that catalogues assets other systems own, such as Trino, OpenMetadata or dbt, so that when it and the system's own plugin describe the same asset the owner's description, schema and metadata win.
 	Federates bool `json:"federates,omitempty"`
+	// ConnectionTestTimeoutSeconds is how long a connection test may run this plugin's discovery before it is stopped, for a plugin whose discovery is slow even on a small source, such as one that must make its API requests one at a time. Zero leaves the host's default, and the host caps it.
+	ConnectionTestTimeoutSeconds int `json:"connection_test_timeout_seconds,omitempty"`
 }
 
 // IdentityScope says what makes one of a plugin's systems different from
