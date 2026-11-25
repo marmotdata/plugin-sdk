@@ -24,6 +24,9 @@ service Source {
   // calling either.
   rpc PlanAction(PlanActionRequest) returns (PlanActionResponse);
   rpc ExecuteAction(ExecuteActionRequest) returns (ExecuteActionResponse);
+  // WatchTrigger runs one trigger, with parameters from the host's own
+  // configuration, and streams its events until the host cancels it.
+  rpc WatchTrigger(WatchTriggerRequest) returns (stream TriggerEventMessage);
 }
 
 message GetMetaRequest {}
@@ -126,4 +129,19 @@ message ExecuteActionRequest {
 message ExecuteActionResponse {
   // JSON-encoded pluginsdk.ActionResult
   bytes result_json = 1;
+}
+
+message WatchTriggerRequest {
+  // JSON-encoded raw plugin config
+  bytes config_json = 1;
+  string trigger = 2;
+  // JSON-encoded trigger parameters, from the host's own configuration
+  bytes params_json = 3;
+  // As DiscoverRequest.identity_token_file.
+  string identity_token_file = 4;
+}
+
+message TriggerEventMessage {
+  // JSON-encoded pluginsdk.TriggerEvent
+  bytes event_json = 1;
 }

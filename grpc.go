@@ -459,11 +459,23 @@ func (s *grpcServer) ExecuteAction(ctx context.Context, req *proto.ExecuteAction
 	if result == nil {
 		return nil, fmt.Errorf("plugin returned no result for %s", actionReq.Action)
 	}
-	checkUndo(s.meta.Actions, s.actionSpec(actionReq.Action), result)
+	spec := s.actionSpec(actionReq.Action)
+	checkUndo(s.meta.Actions, spec, result)
+	if !spec.ReadOnly() && (len(result.Output) > 0 || result.Untrusted) {
+		// Output is for reads; a write describes its change in Before
+		// and After, which a host shows for review.
+		result.Output, result.Untrusted = nil, false
+		result.Warnings = append(result.Warnings, "the plugin returned read output for an action that is not a read; it was dropped")
+	}
 
 	data, err := json.Marshal(result)
 	if err != nil {
 		return nil, fmt.Errorf("marshaling action result: %w", err)
+	}
+	// Refused whole rather than cut, so a host never mistakes part of an
+	// answer for all of it.
+	if spec.ReadOnly() && len(data) > MaxReadOutputBytes {
+		return nil, status.Errorf(codes.ResourceExhausted, "the result of %s is %d bytes, above the %d a read may return; narrow the read", actionReq.Action, len(data), MaxReadOutputBytes)
 	}
 	return &proto.ExecuteActionResponse{ResultJson: data}, nil
 }
@@ -584,4 +596,127 @@ func (c *grpcClient) callAction(ctx context.Context, config RawConfig, req Actio
 		return fmt.Errorf("unmarshaling action reply: %w", err)
 	}
 	return nil
+}
+
+func (s *grpcServer) triggerSpec(name string) (TriggerSpec, bool) {
+	for _, spec := range s.meta.Triggers {
+		if spec.Name == name {
+			return spec, true
+		}
+	}
+	return TriggerSpec{}, false
+}
+
+// WatchTrigger runs one trigger and streams its events. The trigger and its
+// params are checked against the manifest Serve captured, and every event
+// against the trigger, before anything is sent.
+func (s *grpcServer) WatchTrigger(req *proto.WatchTriggerRequest, stream proto.Source_WatchTriggerServer) error {
+	watcher, ok := s.source.(Watcher)
+	if !ok {
+		return status.Error(codes.Unimplemented, "plugin does not support triggers")
+	}
+	spec, ok := s.triggerSpec(req.Trigger)
+	if !ok {
+		return status.Errorf(codes.InvalidArgument, "trigger %q is not in the plugin's manifest", req.Trigger)
+	}
+
+	var config RawConfig
+	if err := json.Unmarshal(req.ConfigJson, &config); err != nil {
+		return fmt.Errorf("unmarshaling config: %w", err)
+	}
+	var params map[string]any
+	if len(req.ParamsJson) > 0 {
+		if err := json.Unmarshal(req.ParamsJson, &params); err != nil {
+			return status.Error(codes.InvalidArgument, "trigger parameters are not a JSON object")
+		}
+	}
+	if err := ValidateTriggerParams(spec, params); err != nil {
+		return status.Errorf(codes.InvalidArgument, "parameters of %s: %v", spec.Name, err)
+	}
+	params = NormalizeTriggerParams(spec, params)
+
+	validated, err := s.validate(config)
+	if err != nil {
+		return err
+	}
+	if validated == nil {
+		validated = config
+	}
+	ctx, err := withIdentity(stream.Context(), validated, req.IdentityTokenFile)
+	if err != nil {
+		return err
+	}
+
+	var sendMu sync.Mutex
+	return watcher.Watch(ctx, config, spec.Name, params, func(ev TriggerEvent) error {
+		ev.Trigger = spec.Name
+		checked, err := CheckTriggerEvent(spec, ev)
+		if err != nil {
+			return fmt.Errorf("event not sent: %w", err)
+		}
+		data, err := json.Marshal(checked)
+		if err != nil {
+			return fmt.Errorf("marshaling trigger event: %w", err)
+		}
+		// A plugin may emit from several goroutines, and a gRPC stream
+		// takes one sender at a time.
+		sendMu.Lock()
+		defer sendMu.Unlock()
+		return stream.Send(&proto.TriggerEventMessage{EventJson: data})
+	})
+}
+
+func (c *grpcClient) WatchTrigger(ctx context.Context, config RawConfig, trigger string, params map[string]any) (TriggerStream, error) {
+	configData, err := json.Marshal(config)
+	if err != nil {
+		return nil, fmt.Errorf("marshaling config: %w", err)
+	}
+	paramsData, err := json.Marshal(params)
+	if err != nil {
+		return nil, fmt.Errorf("marshaling trigger parameters: %w", err)
+	}
+	tokenFile, stop, err := identityFor(ctx, config)
+	if err != nil {
+		return nil, err
+	}
+	streamCtx, cancel := context.WithCancel(ctx)
+	stream, err := c.client.WatchTrigger(streamCtx, &proto.WatchTriggerRequest{
+		ConfigJson:        configData,
+		Trigger:           trigger,
+		ParamsJson:        paramsData,
+		IdentityTokenFile: tokenFile,
+	})
+	if err != nil {
+		cancel()
+		if stopErr := stop(); stopErr != nil {
+			err = fmt.Errorf("%w (%v)", err, stopErr)
+		}
+		return nil, err
+	}
+	return &grpcTriggerStream{stream: stream, cancel: cancel, stop: stop}, nil
+}
+
+// grpcTriggerStream adapts the generated stream onto TriggerStream.
+type grpcTriggerStream struct {
+	stream proto.Source_WatchTriggerClient
+	cancel context.CancelFunc
+	stop   func() error
+}
+
+func (s *grpcTriggerStream) Recv() (*TriggerEvent, error) {
+	msg, err := s.stream.Recv()
+	if err != nil {
+		return nil, err
+	}
+	var ev TriggerEvent
+	if err := json.Unmarshal(msg.EventJson, &ev); err != nil {
+		return nil, fmt.Errorf("unmarshaling trigger event: %w", err)
+	}
+	return &ev, nil
+}
+
+// Close cancels the watch in the plugin and releases the identity token.
+func (s *grpcTriggerStream) Close() error {
+	s.cancel()
+	return s.stop()
 }

@@ -36,7 +36,8 @@ var Handshake = goplugin.HandshakeConfig{
 // fail with an Unimplemented gRPC status when the plugin's Source does not
 // implement the matching optional interface; hosts should check
 // Meta.SupportsDataPreview, Meta.SupportsQuery and Meta.SupportsActions
-// before calling them. A request that fails CheckActionRequest in the
+// before calling them, and Meta.SupportsTriggers before WatchTrigger. A
+// request that fails CheckActionRequest or ValidateTriggerParams in the
 // plugin fails with InvalidArgument.
 type RemoteSource interface {
 	GetMeta(ctx context.Context) (*Meta, error)
@@ -47,6 +48,7 @@ type RemoteSource interface {
 	ExecuteQuery(ctx context.Context, config RawConfig, req QueryRequest) (QueryStream, error)
 	PlanAction(ctx context.Context, config RawConfig, req ActionRequest) (*ActionPlan, error)
 	ExecuteAction(ctx context.Context, config RawConfig, req ActionRequest) (*ActionResult, error)
+	WatchTrigger(ctx context.Context, config RawConfig, trigger string, params map[string]any) (TriggerStream, error)
 }
 
 // QueryStream delivers ExecuteQuery result chunks to the host. Recv

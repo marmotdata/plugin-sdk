@@ -42,6 +42,17 @@ func Serve(config *ServeConfig) {
 		}
 		config.Meta.SupportsActions, config.Meta.Actions, config.Meta.ActionsDigest = true, specs, ManifestDigest(specs)
 	}
+	config.Meta.SupportsTriggers, config.Meta.Triggers, config.Meta.TriggersDigest = false, nil, ""
+	if watcher, ok := config.Source.(Watcher); ok {
+		// Captured once like the action manifest, and every watch and
+		// event is checked against this copy.
+		specs := watcher.Triggers()
+		if err := ValidateTriggers(specs); err != nil {
+			fmt.Fprintf(os.Stderr, "invalid trigger manifest: %v\n", err)
+			os.Exit(1)
+		}
+		config.Meta.SupportsTriggers, config.Meta.Triggers, config.Meta.TriggersDigest = true, specs, TriggersDigest(specs)
+	}
 	config.Meta.ProtocolVersion = ProtocolVersion
 
 	if len(os.Args) > 1 && os.Args[1] == DumpMetadataFlag {

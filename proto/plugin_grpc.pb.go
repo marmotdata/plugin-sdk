@@ -27,6 +27,7 @@ const (
 	Source_ExecuteQuery_FullMethodName    = "/marmot.plugin.v1.Source/ExecuteQuery"
 	Source_PlanAction_FullMethodName      = "/marmot.plugin.v1.Source/PlanAction"
 	Source_ExecuteAction_FullMethodName   = "/marmot.plugin.v1.Source/ExecuteAction"
+	Source_WatchTrigger_FullMethodName    = "/marmot.plugin.v1.Source/WatchTrigger"
 )
 
 // SourceClient is the client API for Source service.
@@ -53,6 +54,9 @@ type SourceClient interface {
 	// calling either.
 	PlanAction(ctx context.Context, in *PlanActionRequest, opts ...grpc.CallOption) (*PlanActionResponse, error)
 	ExecuteAction(ctx context.Context, in *ExecuteActionRequest, opts ...grpc.CallOption) (*ExecuteActionResponse, error)
+	// WatchTrigger runs one trigger, with parameters from the host's own
+	// configuration, and streams its events until the host cancels it.
+	WatchTrigger(ctx context.Context, in *WatchTriggerRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TriggerEventMessage], error)
 }
 
 type sourceClient struct {
@@ -152,6 +156,25 @@ func (c *sourceClient) ExecuteAction(ctx context.Context, in *ExecuteActionReque
 	return out, nil
 }
 
+func (c *sourceClient) WatchTrigger(ctx context.Context, in *WatchTriggerRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[TriggerEventMessage], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Source_ServiceDesc.Streams[1], Source_WatchTrigger_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchTriggerRequest, TriggerEventMessage]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Source_WatchTriggerClient = grpc.ServerStreamingClient[TriggerEventMessage]
+
 // SourceServer is the server API for Source service.
 // All implementations must embed UnimplementedSourceServer
 // for forward compatibility.
@@ -176,6 +199,9 @@ type SourceServer interface {
 	// calling either.
 	PlanAction(context.Context, *PlanActionRequest) (*PlanActionResponse, error)
 	ExecuteAction(context.Context, *ExecuteActionRequest) (*ExecuteActionResponse, error)
+	// WatchTrigger runs one trigger, with parameters from the host's own
+	// configuration, and streams its events until the host cancels it.
+	WatchTrigger(*WatchTriggerRequest, grpc.ServerStreamingServer[TriggerEventMessage]) error
 	mustEmbedUnimplementedSourceServer()
 }
 
@@ -209,6 +235,9 @@ func (UnimplementedSourceServer) PlanAction(context.Context, *PlanActionRequest)
 }
 func (UnimplementedSourceServer) ExecuteAction(context.Context, *ExecuteActionRequest) (*ExecuteActionResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ExecuteAction not implemented")
+}
+func (UnimplementedSourceServer) WatchTrigger(*WatchTriggerRequest, grpc.ServerStreamingServer[TriggerEventMessage]) error {
+	return status.Error(codes.Unimplemented, "method WatchTrigger not implemented")
 }
 func (UnimplementedSourceServer) mustEmbedUnimplementedSourceServer() {}
 func (UnimplementedSourceServer) testEmbeddedByValue()                {}
@@ -368,6 +397,17 @@ func _Source_ExecuteAction_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Source_WatchTrigger_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchTriggerRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(SourceServer).WatchTrigger(m, &grpc.GenericServerStream[WatchTriggerRequest, TriggerEventMessage]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Source_WatchTriggerServer = grpc.ServerStreamingServer[TriggerEventMessage]
+
 // Source_ServiceDesc is the grpc.ServiceDesc for Source service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -408,6 +448,11 @@ var Source_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "ExecuteQuery",
 			Handler:       _Source_ExecuteQuery_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "WatchTrigger",
+			Handler:       _Source_WatchTrigger_Handler,
 			ServerStreams: true,
 		},
 	},

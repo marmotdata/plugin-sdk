@@ -92,6 +92,9 @@ type Meta struct {
 	SupportsActions     bool          `json:"supports_actions,omitempty"`
 	Actions             []ActionSpec  `json:"actions,omitempty"`
 	ActionsDigest       string        `json:"actions_digest,omitempty"`
+	SupportsTriggers    bool          `json:"supports_triggers,omitempty"`
+	Triggers            []TriggerSpec `json:"triggers,omitempty"`
+	TriggersDigest      string        `json:"triggers_digest,omitempty"`
 	MarmotVersion       string        `json:"marmot_version,omitempty"`
 	ProtocolVersion     int           `json:"protocol_version,omitempty"`
 	// IdentityScope says how the systems this plugin reads are told apart,

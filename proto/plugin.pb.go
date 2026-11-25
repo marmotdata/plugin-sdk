@@ -834,6 +834,122 @@ func (x *ExecuteActionResponse) GetResultJson() []byte {
 	return nil
 }
 
+type WatchTriggerRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// JSON-encoded raw plugin config
+	ConfigJson []byte `protobuf:"bytes,1,opt,name=config_json,json=configJson,proto3" json:"config_json,omitempty"`
+	Trigger    string `protobuf:"bytes,2,opt,name=trigger,proto3" json:"trigger,omitempty"`
+	// JSON-encoded trigger parameters, from the host's own configuration
+	ParamsJson []byte `protobuf:"bytes,3,opt,name=params_json,json=paramsJson,proto3" json:"params_json,omitempty"`
+	// As DiscoverRequest.identity_token_file.
+	IdentityTokenFile string `protobuf:"bytes,4,opt,name=identity_token_file,json=identityTokenFile,proto3" json:"identity_token_file,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *WatchTriggerRequest) Reset() {
+	*x = WatchTriggerRequest{}
+	mi := &file_plugin_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchTriggerRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchTriggerRequest) ProtoMessage() {}
+
+func (x *WatchTriggerRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_plugin_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchTriggerRequest.ProtoReflect.Descriptor instead.
+func (*WatchTriggerRequest) Descriptor() ([]byte, []int) {
+	return file_plugin_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *WatchTriggerRequest) GetConfigJson() []byte {
+	if x != nil {
+		return x.ConfigJson
+	}
+	return nil
+}
+
+func (x *WatchTriggerRequest) GetTrigger() string {
+	if x != nil {
+		return x.Trigger
+	}
+	return ""
+}
+
+func (x *WatchTriggerRequest) GetParamsJson() []byte {
+	if x != nil {
+		return x.ParamsJson
+	}
+	return nil
+}
+
+func (x *WatchTriggerRequest) GetIdentityTokenFile() string {
+	if x != nil {
+		return x.IdentityTokenFile
+	}
+	return ""
+}
+
+type TriggerEventMessage struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// JSON-encoded pluginsdk.TriggerEvent
+	EventJson     []byte `protobuf:"bytes,1,opt,name=event_json,json=eventJson,proto3" json:"event_json,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TriggerEventMessage) Reset() {
+	*x = TriggerEventMessage{}
+	mi := &file_plugin_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TriggerEventMessage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TriggerEventMessage) ProtoMessage() {}
+
+func (x *TriggerEventMessage) ProtoReflect() protoreflect.Message {
+	mi := &file_plugin_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TriggerEventMessage.ProtoReflect.Descriptor instead.
+func (*TriggerEventMessage) Descriptor() ([]byte, []int) {
+	return file_plugin_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *TriggerEventMessage) GetEventJson() []byte {
+	if x != nil {
+		return x.EventJson
+	}
+	return nil
+}
+
 var File_plugin_proto protoreflect.FileDescriptor
 
 const file_plugin_proto_rawDesc = "" +
@@ -897,7 +1013,17 @@ const file_plugin_proto_rawDesc = "" +
 	"\x13identity_token_file\x18\x03 \x01(\tR\x11identityTokenFile\"8\n" +
 	"\x15ExecuteActionResponse\x12\x1f\n" +
 	"\vresult_json\x18\x01 \x01(\fR\n" +
-	"resultJson2\xd5\x05\n" +
+	"resultJson\"\xa1\x01\n" +
+	"\x13WatchTriggerRequest\x12\x1f\n" +
+	"\vconfig_json\x18\x01 \x01(\fR\n" +
+	"configJson\x12\x18\n" +
+	"\atrigger\x18\x02 \x01(\tR\atrigger\x12\x1f\n" +
+	"\vparams_json\x18\x03 \x01(\fR\n" +
+	"paramsJson\x12.\n" +
+	"\x13identity_token_file\x18\x04 \x01(\tR\x11identityTokenFile\"4\n" +
+	"\x13TriggerEventMessage\x12\x1d\n" +
+	"\n" +
+	"event_json\x18\x01 \x01(\fR\teventJson2\xb5\x06\n" +
 	"\x06Source\x12N\n" +
 	"\aGetMeta\x12 .marmot.plugin.v1.GetMetaRequest\x1a!.marmot.plugin.v1.GetMetaResponse\x12Q\n" +
 	"\bValidate\x12!.marmot.plugin.v1.ValidateRequest\x1a\".marmot.plugin.v1.ValidateResponse\x12Q\n" +
@@ -907,7 +1033,8 @@ const file_plugin_proto_rawDesc = "" +
 	"\fExecuteQuery\x12%.marmot.plugin.v1.ExecuteQueryRequest\x1a#.marmot.plugin.v1.ExecuteQueryChunk0\x01\x12W\n" +
 	"\n" +
 	"PlanAction\x12#.marmot.plugin.v1.PlanActionRequest\x1a$.marmot.plugin.v1.PlanActionResponse\x12`\n" +
-	"\rExecuteAction\x12&.marmot.plugin.v1.ExecuteActionRequest\x1a'.marmot.plugin.v1.ExecuteActionResponseB(Z&github.com/marmotdata/plugin-sdk/protob\x06proto3"
+	"\rExecuteAction\x12&.marmot.plugin.v1.ExecuteActionRequest\x1a'.marmot.plugin.v1.ExecuteActionResponse\x12^\n" +
+	"\fWatchTrigger\x12%.marmot.plugin.v1.WatchTriggerRequest\x1a%.marmot.plugin.v1.TriggerEventMessage0\x01B(Z&github.com/marmotdata/plugin-sdk/protob\x06proto3"
 
 var (
 	file_plugin_proto_rawDescOnce sync.Once
@@ -921,7 +1048,7 @@ func file_plugin_proto_rawDescGZIP() []byte {
 	return file_plugin_proto_rawDescData
 }
 
-var file_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_plugin_proto_goTypes = []any{
 	(*GetMetaRequest)(nil),          // 0: marmot.plugin.v1.GetMetaRequest
 	(*GetMetaResponse)(nil),         // 1: marmot.plugin.v1.GetMetaResponse
@@ -939,6 +1066,8 @@ var file_plugin_proto_goTypes = []any{
 	(*PlanActionResponse)(nil),      // 13: marmot.plugin.v1.PlanActionResponse
 	(*ExecuteActionRequest)(nil),    // 14: marmot.plugin.v1.ExecuteActionRequest
 	(*ExecuteActionResponse)(nil),   // 15: marmot.plugin.v1.ExecuteActionResponse
+	(*WatchTriggerRequest)(nil),     // 16: marmot.plugin.v1.WatchTriggerRequest
+	(*TriggerEventMessage)(nil),     // 17: marmot.plugin.v1.TriggerEventMessage
 }
 var file_plugin_proto_depIdxs = []int32{
 	0,  // 0: marmot.plugin.v1.Source.GetMeta:input_type -> marmot.plugin.v1.GetMetaRequest
@@ -949,16 +1078,18 @@ var file_plugin_proto_depIdxs = []int32{
 	10, // 5: marmot.plugin.v1.Source.ExecuteQuery:input_type -> marmot.plugin.v1.ExecuteQueryRequest
 	12, // 6: marmot.plugin.v1.Source.PlanAction:input_type -> marmot.plugin.v1.PlanActionRequest
 	14, // 7: marmot.plugin.v1.Source.ExecuteAction:input_type -> marmot.plugin.v1.ExecuteActionRequest
-	1,  // 8: marmot.plugin.v1.Source.GetMeta:output_type -> marmot.plugin.v1.GetMetaResponse
-	3,  // 9: marmot.plugin.v1.Source.Validate:output_type -> marmot.plugin.v1.ValidateResponse
-	5,  // 10: marmot.plugin.v1.Source.Discover:output_type -> marmot.plugin.v1.DiscoverResponse
-	7,  // 11: marmot.plugin.v1.Source.FetchSampleData:output_type -> marmot.plugin.v1.FetchSampleDataResponse
-	9,  // 12: marmot.plugin.v1.Source.PlanQuery:output_type -> marmot.plugin.v1.PlanQueryResponse
-	11, // 13: marmot.plugin.v1.Source.ExecuteQuery:output_type -> marmot.plugin.v1.ExecuteQueryChunk
-	13, // 14: marmot.plugin.v1.Source.PlanAction:output_type -> marmot.plugin.v1.PlanActionResponse
-	15, // 15: marmot.plugin.v1.Source.ExecuteAction:output_type -> marmot.plugin.v1.ExecuteActionResponse
-	8,  // [8:16] is the sub-list for method output_type
-	0,  // [0:8] is the sub-list for method input_type
+	16, // 8: marmot.plugin.v1.Source.WatchTrigger:input_type -> marmot.plugin.v1.WatchTriggerRequest
+	1,  // 9: marmot.plugin.v1.Source.GetMeta:output_type -> marmot.plugin.v1.GetMetaResponse
+	3,  // 10: marmot.plugin.v1.Source.Validate:output_type -> marmot.plugin.v1.ValidateResponse
+	5,  // 11: marmot.plugin.v1.Source.Discover:output_type -> marmot.plugin.v1.DiscoverResponse
+	7,  // 12: marmot.plugin.v1.Source.FetchSampleData:output_type -> marmot.plugin.v1.FetchSampleDataResponse
+	9,  // 13: marmot.plugin.v1.Source.PlanQuery:output_type -> marmot.plugin.v1.PlanQueryResponse
+	11, // 14: marmot.plugin.v1.Source.ExecuteQuery:output_type -> marmot.plugin.v1.ExecuteQueryChunk
+	13, // 15: marmot.plugin.v1.Source.PlanAction:output_type -> marmot.plugin.v1.PlanActionResponse
+	15, // 16: marmot.plugin.v1.Source.ExecuteAction:output_type -> marmot.plugin.v1.ExecuteActionResponse
+	17, // 17: marmot.plugin.v1.Source.WatchTrigger:output_type -> marmot.plugin.v1.TriggerEventMessage
+	9,  // [9:18] is the sub-list for method output_type
+	0,  // [0:9] is the sub-list for method input_type
 	0,  // [0:0] is the sub-list for extension type_name
 	0,  // [0:0] is the sub-list for extension extendee
 	0,  // [0:0] is the sub-list for field type_name
@@ -975,7 +1106,7 @@ func file_plugin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_plugin_proto_rawDesc), len(file_plugin_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   16,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

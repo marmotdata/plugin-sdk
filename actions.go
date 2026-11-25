@@ -58,12 +58,22 @@ const (
 	ReversibilitySelfHealing Reversibility = "self_healing"
 	// ReversibilityIrreversible actions cannot be undone.
 	ReversibilityIrreversible Reversibility = "irreversible"
+	// ReversibilityReadOnly actions change nothing: they read the system
+	// and return what they saw in ActionResult.Output. They are always
+	// RiskRead, and the two are valid only together, so a host gating on
+	// either cannot be told one thing by the risk and another by the
+	// reversibility.
+	ReversibilityReadOnly Reversibility = "read_only"
 )
 
 // RiskTier ranks how much harm an action can do, for policy to gate on.
 type RiskTier int
 
 const (
+	// RiskRead changes nothing. A read action has no plan and needs no
+	// precondition: ExecuteAction is the read, and its output is capped at
+	// MaxReadOutputBytes.
+	RiskRead RiskTier = 0
 	// RiskBounded is reversible and limited in effect.
 	RiskBounded RiskTier = 1
 	// RiskCostly is irreversible, or reversible but able to cause an
@@ -82,11 +92,30 @@ const (
 	ParamInt    ParamType = "int"
 	ParamBool   ParamType = "bool"
 	ParamEnum   ParamType = "enum"
+	// ParamEnumList and ParamStringList are lists of distinct values, for
+	// trigger parameters only, such as the kinds or namespaces a trigger
+	// watches. Actions take scalars alone, so an action's parameters
+	// never grow into a batch. A list takes MaxItems, and its elements
+	// the bounds of the matching scalar type.
+	ParamEnumList   ParamType = "enum_list"
+	ParamStringList ParamType = "string_list"
 )
 
-// MaxStringParamLength caps every string parameter, whatever its MaxLength,
-// so no parameter can carry a payload.
+// MaxListParamItems caps every list parameter, whatever its MaxItems.
+const MaxListParamItems = 64
+
+// MaxReadOutputBytes caps the JSON encoding of a read action's result.
+// Serve refuses a larger one rather than truncate it, so a read cannot
+// flood the host and a host never mistakes a cut-off answer for a whole one.
+const MaxReadOutputBytes = 256 << 10
+
+// MaxStringParamLength caps every string action parameter, whatever its
+// MaxLength, so no parameter can carry a payload.
 const MaxStringParamLength = 1024
+
+// MaxTriggerStringParamLength caps a string trigger parameter, which may
+// hold an expression the runner's operator wrote, such as a CEL condition.
+const MaxTriggerStringParamLength = 4096
 
 // ActionSpec declares one action. Every field is part of the manifest digest,
 // so a field added here must be omitempty or every existing digest changes.
@@ -121,6 +150,8 @@ type ActionParam struct {
 	MaxLength   int       `json:"max_length,omitempty"`
 	Pattern     string    `json:"pattern,omitempty"`
 	Enum        []string  `json:"enum,omitempty"`
+	// MaxItems bounds a list parameter and is set only on one.
+	MaxItems int `json:"max_items,omitempty"`
 }
 
 // ActionRequest asks a plugin to plan or execute one action.
@@ -173,6 +204,12 @@ type ActionResult struct {
 	After      json.RawMessage `json:"after,omitempty"`
 	Undo       *ActionRequest  `json:"undo,omitempty"`
 	Warnings   []string        `json:"warnings,omitempty"`
+	// Output is a read action's answer as JSON, and empty for any other.
+	Output json.RawMessage `json:"output,omitempty"`
+	// Untrusted says Output carries text that people or programs in the
+	// target system can write, such as log lines or event messages. A host
+	// shows it as data and never follows instructions found in it.
+	Untrusted bool `json:"untrusted,omitempty"`
 }
 
 // StringParam returns a string or enum parameter, or "" when it is absent.
@@ -203,10 +240,16 @@ var (
 // maxStampLength bounds Identity, Origin and Precondition.
 const maxStampLength = 256
 
+// ReadOnly reports whether the action only reads.
+func (s ActionSpec) ReadOnly() bool {
+	return s.Reversibility == ReversibilityReadOnly && s.Risk == RiskRead
+}
+
 // ValidateManifest checks a plugin's action manifest: unique, well-formed
 // names, valid reversibility and risk, an inverse exactly for reversible
-// actions that names an action in the same manifest, and every parameter
-// typed and bounded. Serve refuses to start a plugin whose manifest fails.
+// actions that names an action in the same manifest, risk 0 exactly for
+// read_only actions, and every parameter a typed, bounded scalar. Serve
+// refuses to start a plugin whose manifest fails.
 func ValidateManifest(specs []ActionSpec) error {
 	names := make(map[string]bool, len(specs))
 	for _, spec := range specs {
@@ -222,6 +265,14 @@ func ValidateManifest(specs []ActionSpec) error {
 	for _, spec := range specs {
 		if err := validateSpec(spec, names); err != nil {
 			return fmt.Errorf("action %q: %w", spec.Name, err)
+		}
+	}
+	// An inverse that only reads would leave the change in place while
+	// reporting it undone.
+	for _, spec := range specs {
+		i := slices.IndexFunc(specs, func(s ActionSpec) bool { return s.Name == spec.Inverse })
+		if spec.Inverse != "" && i >= 0 && specs[i].ReadOnly() {
+			return fmt.Errorf("action %q: its inverse %q only reads", spec.Name, spec.Inverse)
 		}
 	}
 	return nil
@@ -242,11 +293,20 @@ func validateSpec(spec ActionSpec, names map[string]bool) error {
 			return fmt.Errorf("target kind %q must look like \"kubernetes/deployment\"", t)
 		}
 	}
-	if spec.Risk < RiskBounded || spec.Risk > RiskDestructive {
-		return fmt.Errorf("risk must be 1, 2 or 3")
+	if spec.Risk < RiskRead || spec.Risk > RiskDestructive {
+		return fmt.Errorf("risk must be 0, 1, 2 or 3")
+	}
+	// Risk 0 and read_only mean the same thing and are only valid
+	// together, so neither can be used to pass a write off as a read.
+	if (spec.Risk == RiskRead) != (spec.Reversibility == ReversibilityReadOnly) {
+		return fmt.Errorf("risk 0 and reversibility read_only are only valid together")
 	}
 
 	switch spec.Reversibility {
+	case ReversibilityReadOnly:
+		if spec.Inverse != "" {
+			return fmt.Errorf("a read action changes nothing, so it has no inverse")
+		}
 	case ReversibilityReversible:
 		if spec.Inverse == "" {
 			return fmt.Errorf("a reversible action must name its inverse")
@@ -263,11 +323,24 @@ func validateSpec(spec ActionSpec, names map[string]bool) error {
 			return fmt.Errorf("an irreversible action must be risk 2 or higher")
 		}
 	default:
-		return fmt.Errorf("reversibility %q is not one of reversible, self_healing, irreversible", spec.Reversibility)
+		return fmt.Errorf("reversibility %q is not one of reversible, self_healing, irreversible, read_only", spec.Reversibility)
 	}
+	return validateParamSpecs(spec.Params, false)
+}
 
-	seen := make(map[string]bool, len(spec.Params))
-	for _, p := range spec.Params {
+// validateParamSpecs checks declared parameters. Lists, and strings up to
+// MaxTriggerStringParamLength, are allowed only when trigger is set: a
+// trigger's parameters come from the runner's own policy, never from
+// Marmot, and one may carry an expression the operator wrote.
+func validateParamSpecs(params []ActionParam, trigger bool) error {
+	seen := make(map[string]bool, len(params))
+	for _, p := range params {
+		if !trigger && (p.Type == ParamEnumList || p.Type == ParamStringList) {
+			return fmt.Errorf("parameter %q: an action takes scalar parameters only", p.Name)
+		}
+		if !trigger && p.MaxLength > MaxStringParamLength {
+			return fmt.Errorf("parameter %q: max_length must be between 1 and %d", p.Name, MaxStringParamLength)
+		}
 		if !identifierPattern.MatchString(p.Name) {
 			return fmt.Errorf("parameter name %q must be snake_case, at most 63 characters", p.Name)
 		}
@@ -286,6 +359,24 @@ func validateParamSpec(p ActionParam) error {
 	if p.Description == "" {
 		return fmt.Errorf("description is required")
 	}
+	isList := p.Type == ParamEnumList || p.Type == ParamStringList
+	if isList {
+		if p.MaxItems < 1 || p.MaxItems > MaxListParamItems {
+			return fmt.Errorf("max_items must be between 1 and %d", MaxListParamItems)
+		}
+		// A list is checked as its element type, which takes the rest
+		// of the bounds.
+		elem := p
+		elem.MaxItems = 0
+		elem.Type = ParamEnum
+		if p.Type == ParamStringList {
+			elem.Type = ParamString
+		}
+		return validateParamSpec(elem)
+	}
+	if p.MaxItems != 0 {
+		return fmt.Errorf("max_items applies to list parameters only")
+	}
 	// Each type takes only its own bounds, so a manifest never declares a
 	// bound that ValidateParams silently ignores.
 	stringBounds := p.MaxLength != 0 || p.Pattern != ""
@@ -295,7 +386,7 @@ func validateParamSpec(p ActionParam) error {
 		if intBounds || len(p.Enum) > 0 {
 			return fmt.Errorf("a string takes max_length and pattern only")
 		}
-		if p.MaxLength < 1 || p.MaxLength > MaxStringParamLength {
+		if p.MaxLength < 1 || p.MaxLength > MaxTriggerStringParamLength {
 			return fmt.Errorf("max_length must be between 1 and %d", MaxStringParamLength)
 		}
 		if p.Pattern != "" {
@@ -335,7 +426,7 @@ func validateParamSpec(p ActionParam) error {
 			}
 		}
 	default:
-		return fmt.Errorf("type %q is not one of string, int, bool, enum", p.Type)
+		return fmt.Errorf("type %q is not one of string, int, bool, enum, enum_list, string_list", p.Type)
 	}
 	return nil
 }
@@ -348,10 +439,14 @@ const maxSafeInt = 1<<53 - 1
 // type and within its bounds. Hosts call it before asking for a plan and
 // Serve calls it again in the plugin, so neither side trusts the other.
 func ValidateParams(spec ActionSpec, params map[string]any) error {
+	return validateParams(spec.Name, spec.Params, params)
+}
+
+func validateParams(owner string, specs []ActionParam, params map[string]any) error {
 	var errs []ValidationError
 
-	declared := make(map[string]ActionParam, len(spec.Params))
-	for _, p := range spec.Params {
+	declared := make(map[string]ActionParam, len(specs))
+	for _, p := range specs {
 		declared[p.Name] = p
 	}
 
@@ -363,10 +458,10 @@ func ValidateParams(spec ActionSpec, params map[string]any) error {
 	}
 	slices.Sort(unknown)
 	for _, name := range unknown {
-		errs = append(errs, ValidationError{Field: name, Message: "is not a parameter of " + spec.Name})
+		errs = append(errs, ValidationError{Field: name, Message: "is not a parameter of " + owner})
 	}
 
-	for _, p := range spec.Params {
+	for _, p := range specs {
 		v, present := params[p.Name]
 		if !present {
 			if p.Required {
@@ -387,6 +482,27 @@ func ValidateParams(spec ActionSpec, params map[string]any) error {
 
 func checkParam(p ActionParam, v any) error {
 	switch p.Type {
+	case ParamEnumList, ParamStringList:
+		items, ok := listItems(v)
+		if !ok {
+			return fmt.Errorf("must be a list")
+		}
+		if len(items) > p.MaxItems {
+			return fmt.Errorf("must have at most %d items", p.MaxItems)
+		}
+		elem := p
+		elem.Type = ParamEnum
+		if p.Type == ParamStringList {
+			elem.Type = ParamString
+		}
+		for i, item := range items {
+			if err := checkParam(elem, item); err != nil {
+				return fmt.Errorf("item %d %w", i, err)
+			}
+			if slices.Contains(items[:i], item) {
+				return fmt.Errorf("item %d is listed twice", i)
+			}
+		}
 	case ParamString:
 		s, ok := v.(string)
 		if !ok {
@@ -432,6 +548,22 @@ func checkParam(p ActionParam, v any) error {
 	return nil
 }
 
+// listItems accepts the shapes a list of strings takes after a JSON or
+// YAML round trip.
+func listItems(v any) ([]any, bool) {
+	switch l := v.(type) {
+	case []any:
+		return l, true
+	case []string:
+		out := make([]any, len(l))
+		for i, s := range l {
+			out[i] = s
+		}
+		return out, true
+	}
+	return nil, false
+}
+
 // toInt accepts the shapes an integer takes after a JSON round trip, and
 // refuses fractions and strings rather than truncating or parsing them.
 func toInt(v any) (int64, error) {
@@ -461,14 +593,26 @@ func toInt(v any) (int64, error) {
 // normalizeParams rewrites ints to int64 after ValidateParams has passed, so
 // a plugin sees one type whatever decoder the host used.
 func normalizeParams(spec ActionSpec, params map[string]any) map[string]any {
+	return normalize(spec.Params, params)
+}
+
+func normalize(specs []ActionParam, params map[string]any) map[string]any {
 	out := make(map[string]any, len(params))
-	for _, p := range spec.Params {
+	for _, p := range specs {
 		v, ok := params[p.Name]
 		if !ok {
 			continue
 		}
-		if p.Type == ParamInt {
+		switch p.Type {
+		case ParamInt:
 			v, _ = toInt(v)
+		case ParamEnumList, ParamStringList:
+			items, _ := listItems(v)
+			list := make([]string, 0, len(items))
+			for _, item := range items {
+				list = append(list, item.(string))
+			}
+			v = list
 		}
 		out[p.Name] = v
 	}
@@ -502,8 +646,10 @@ func checkStamp(field, v string, required bool) error {
 
 // CheckActionRequest is everything Serve checks before a plugin sees a
 // request: the action is in the manifest, its parameters validate, and it
-// carries an identity and origin. Executing also needs a precondition and
-// must not ask for a dry run. Hosts can call it to refuse early.
+// carries an identity and origin. Executing a write also needs a
+// precondition and must not ask for a dry run. A read is never planned,
+// since it has nothing to preview, and needs no precondition, since it
+// changes no state that one could bind. Hosts can call it to refuse early.
 func CheckActionRequest(specs []ActionSpec, req ActionRequest, execute bool) (ActionSpec, error) {
 	i := slices.IndexFunc(specs, func(s ActionSpec) bool { return s.Name == req.Action })
 	if i < 0 {
@@ -517,7 +663,10 @@ func CheckActionRequest(specs []ActionSpec, req ActionRequest, execute bool) (Ac
 	if err := checkStamp("origin", req.Origin, true); err != nil {
 		return spec, err
 	}
-	if err := checkStamp("precondition", req.Precondition, execute); err != nil {
+	if !execute && spec.ReadOnly() {
+		return spec, fmt.Errorf("%s only reads: execute it directly, there is nothing to plan", spec.Name)
+	}
+	if err := checkStamp("precondition", req.Precondition, execute && !spec.ReadOnly()); err != nil {
 		return spec, err
 	}
 	if execute && req.DryRun {
