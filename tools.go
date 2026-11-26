@@ -154,6 +154,13 @@ type ToolParam struct {
 	Enum        []string  `json:"enum,omitempty"`
 	// MaxItems bounds a list parameter and is set only on one.
 	MaxItems int `json:"max_items,omitempty"`
+	// Multiline lets a tool's string parameter hold line breaks and tabs,
+	// for text a plugin writes into a file and shows as a diff in its plan
+	// before anything changes. No other control character is accepted,
+	// carriage returns included, and MaxLength still bounds it. It is part
+	// of the manifest, so a runner that pinned a manifest notices a plugin
+	// that starts accepting it.
+	Multiline bool `json:"multiline,omitempty"`
 }
 
 // ToolRequest asks a plugin to plan or execute one tool.
@@ -344,6 +351,9 @@ func validateParamSpecs(params []ToolParam, trigger bool) error {
 		if !trigger && p.MaxLength > MaxStringParamLength {
 			return fmt.Errorf("parameter %q: max_length must be between 1 and %d", p.Name, MaxStringParamLength)
 		}
+		if p.Multiline && (trigger || p.Type != ParamString) {
+			return fmt.Errorf("parameter %q: only a tool's string parameter may be multiline", p.Name)
+		}
 		if !identifierPattern.MatchString(p.Name) {
 			return fmt.Errorf("parameter name %q must be snake_case, at most 63 characters", p.Name)
 		}
@@ -514,7 +524,11 @@ func checkParam(p ToolParam, v any) error {
 		if len(s) > p.MaxLength {
 			return fmt.Errorf("must be at most %d bytes", p.MaxLength)
 		}
-		if !utf8.ValidString(s) || hasControl(s) {
+		if p.Multiline {
+			if !utf8.ValidString(s) || hasControlBesides(s, "\n\t") || hasHiddenLayout(s) {
+				return fmt.Errorf("must be valid UTF-8 without control characters other than line breaks and tabs")
+			}
+		} else if !utf8.ValidString(s) || hasControl(s) {
 			return fmt.Errorf("must be valid UTF-8 without control characters")
 		}
 		if p.Pattern != "" {
@@ -624,6 +638,21 @@ func normalize(specs []ToolParam, params map[string]any) map[string]any {
 
 func hasControl(s string) bool {
 	return strings.IndexFunc(s, unicode.IsControl) >= 0
+}
+
+// hasHiddenLayout reports bidirectional controls and Unicode line and
+// paragraph separators, which make text read differently from what it is,
+// so a multiline value cannot hide what it writes from the diff an approver
+// reads.
+func hasHiddenLayout(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool {
+		return unicode.Is(unicode.Bidi_Control, r) || unicode.In(r, unicode.Zl, unicode.Zp)
+	}) >= 0
+}
+
+// hasControlBesides is hasControl allowing the characters in allowed.
+func hasControlBesides(s, allowed string) bool {
+	return strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) && !strings.ContainsRune(allowed, r) }) >= 0
 }
 
 // checkStamp bounds the values a plugin writes into audit trails, headers

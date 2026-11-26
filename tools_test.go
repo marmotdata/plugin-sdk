@@ -2,6 +2,7 @@ package pluginsdk
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -106,6 +107,8 @@ func TestValidateManifest(t *testing.T) {
 		"untyped param":               func(s *ToolSpec) { s.Params[3].Type = "object" },
 		"duplicate param":             func(s *ToolSpec) { s.Params[3].Name = "kind" },
 		"param without a description": func(s *ToolSpec) { s.Params[3].Description = "" },
+		"multiline int":               func(s *ToolSpec) { s.Params[2].Multiline = true },
+		"multiline enum":              func(s *ToolSpec) { s.Params[0].Multiline = true },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -188,4 +191,40 @@ func TestCheckUndo(t *testing.T) {
 	checkUndo(specs, specs[0], result)
 	assert.Nil(t, result.Undo)
 	assert.NotEmpty(t, result.Warnings)
+}
+
+func TestMultilineParams(t *testing.T) {
+	spec := scaleSpec()
+	spec.Params = append(spec.Params, ToolParam{Name: "note", Description: "Free text", Type: ParamString, MaxLength: 64, Multiline: true})
+	require.NoError(t, ValidateManifest([]ToolSpec{spec}))
+	base := map[string]any{"kind": "deployment", "name": "api", "replicas": int64(2)}
+	with := func(k string, v any) map[string]any {
+		m := map[string]any{}
+		for key, val := range base {
+			m[key] = val
+		}
+		m[k] = v
+		return m
+	}
+
+	assert.NoError(t, ValidateParams(spec, with("note", "a\n\tb\n")), "line breaks and tabs are text")
+	assert.Error(t, ValidateParams(spec, with("note", "a\r\nb")), "a carriage return can hide text in a rendered diff")
+	assert.Error(t, ValidateParams(spec, with("note", "a\x1b[2Jb")), "no other control character")
+	assert.Error(t, ValidateParams(spec, with("note", "x\u202eb")), "no bidirectional control, which reorders what a diff shows")
+	assert.Error(t, ValidateParams(spec, with("note", "a\u2028b")), "no Unicode line separator")
+	assert.Error(t, ValidateParams(spec, with("note", strings.Repeat("x\n", 40))), "max_length still bounds it")
+	assert.Error(t, ValidateParams(spec, with("name", "a\nb")), "a parameter that is not multiline refuses line breaks")
+
+	plain := scaleSpec()
+	assert.NotEqual(t, ManifestDigest([]ToolSpec{plain}), ManifestDigest([]ToolSpec{func() ToolSpec {
+		s := plain
+		s.Params = append([]ToolParam{}, plain.Params...)
+		s.Params[1].Multiline = true
+		return s
+	}()}), "multiline is part of the manifest")
+}
+
+func TestTriggerParamsAreNeverMultiline(t *testing.T) {
+	err := validateParamSpecs([]ToolParam{{Name: "expr", Description: "x", Type: ParamString, MaxLength: 10, Multiline: true}}, true)
+	assert.Error(t, err)
 }
