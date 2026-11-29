@@ -16,16 +16,60 @@ import (
 )
 
 type AWSCredentials struct {
-	UseDefault     bool   `json:"use_default,omitempty" description:"Use AWS credentials from environment or default profile (recommended)" default:"true"`
-	ID             string `json:"id,omitempty" description:"AWS access key ID"`
-	Secret         string `json:"secret,omitempty" description:"AWS secret access key" sensitive:"true"`
-	Token          string `json:"token,omitempty" description:"AWS session token" sensitive:"true"`
-	Profile        string `json:"profile,omitempty" description:"AWS profile to use from shared credentials file"`
-	RoleARN        string `json:"role_arn,omitempty" label:"Role ARN (web identity)" description:"IAM role to assume with the Marmot identity token (AssumeRoleWithWebIdentity); its trust policy names the Marmot issuer as an OIDC provider. Setting it federates: no keys are needed, and region is required. role, if also set, is assumed on top of it"`
-	Role           string `json:"role,omitempty" description:"AWS IAM role ARN to assume with AssumeRole from the base credentials (static keys, a profile, the default chain, or role_arn)"`
-	RoleExternalID string `json:"role_external_id,omitempty" description:"External ID for cross-account role assumption"`
-	Region         string `json:"region,omitempty" description:"AWS region for services"`
-	Endpoint       string `json:"endpoint,omitempty" description:"Custom endpoint URL for AWS services" validate:"omitempty,url"`
+	UseDefault bool           `json:"use_default,omitempty" description:"Use AWS credentials from environment or default profile (recommended)" default:"true"`
+	ID         string         `json:"id,omitempty" description:"AWS access key ID"`
+	Secret     string         `json:"secret,omitempty" description:"AWS secret access key" sensitive:"true"`
+	Token      string         `json:"token,omitempty" description:"AWS session token" sensitive:"true"`
+	Profile    string         `json:"profile,omitempty" description:"AWS profile to use from shared credentials file"`
+	RoleARN    string         `json:"role_arn,omitempty" label:"Role ARN" description:"The IAM role Marmot signs in as with the pipeline's identity token. Its trust policy must name the Marmot issuer as an OIDC provider. Setting it means no keys are needed; region is then required"`
+	Region     string         `json:"region,omitempty" description:"AWS region for services"`
+	Endpoint   string         `json:"endpoint,omitempty" description:"Custom endpoint URL for AWS services" validate:"omitempty,url"`
+	ThenAssume *AWSAssumeRole `json:"then_assume,omitempty" label:"Then assume role" description:"Optional. A second role to switch to after signing in, for example in another account that does not trust Marmot directly"`
+
+	// Deprecated: use ThenAssume. Still read, as then_assume.role_arn
+	// and then_assume.external_id, so saved configs keep working.
+	Role           string `json:"role,omitempty" hidden:"true" description:"Deprecated: use then_assume.role_arn"`
+	RoleExternalID string `json:"role_external_id,omitempty" hidden:"true" description:"Deprecated: use then_assume.external_id"`
+}
+
+// AWSAssumeRole is a role assumed with AssumeRole on top of whatever the
+// credentials signed in with: role_arn, static keys, a profile or the
+// default chain. Only this step takes an external ID; AWS's web identity
+// exchange has none.
+type AWSAssumeRole struct {
+	RoleARN    string `json:"role_arn,omitempty" label:"Role ARN" description:"IAM role to assume after signing in"`
+	ExternalID string `json:"external_id,omitempty" label:"External ID" description:"Only if this role's trust policy requires one"`
+}
+
+// assumeRole is the role to assume on top of the sign-in, from
+// then_assume or, in a config saved before it, from role and
+// role_external_id.
+func (c *AWSCredentials) assumeRole() (roleARN, externalID string) {
+	if c.ThenAssume != nil && c.ThenAssume.RoleARN != "" {
+		return c.ThenAssume.RoleARN, c.ThenAssume.ExternalID
+	}
+	return c.Role, c.RoleExternalID
+}
+
+// checkAssumeRole refuses a config that names a second role both ways,
+// and a then_assume that is not a role.
+func (c *AWSCredentials) checkAssumeRole() error {
+	if c.ThenAssume == nil {
+		return nil
+	}
+	if c.ThenAssume.RoleARN == "" {
+		if c.ThenAssume.ExternalID != "" {
+			return validationError("then_assume.role_arn", "then_assume.external_id needs then_assume.role_arn")
+		}
+		return nil
+	}
+	if c.Role != "" || c.RoleExternalID != "" {
+		return validationError("then_assume", "set then_assume or the deprecated role and role_external_id, not both")
+	}
+	if !awsRoleARNPattern.MatchString(c.ThenAssume.RoleARN) {
+		return validationError("then_assume.role_arn", "then_assume.role_arn must be an IAM role ARN: arn:aws:iam::<account>:role/<name>")
+	}
+	return nil
 }
 
 type AWSConfig struct {
@@ -65,6 +109,9 @@ func (c *AWSCredentials) Federated() bool {
 // the host's signal to mint, which only a role can exchange. A role
 // excludes static keys and a profile: the point is to have none.
 func (c *AWSCredentials) Federate(raw RawConfig) error {
+	if err := c.checkAssumeRole(); err != nil {
+		return err
+	}
 	audience := Audience(raw)
 	if c.RoleARN == "" {
 		if audience != "" {
@@ -210,15 +257,15 @@ func (a *AWSConfig) NewAWSConfig(ctx context.Context) (aws.Config, error) {
 		cfg.Credentials = provider
 	}
 
-	if a.Credentials.Role != "" {
+	if roleARN, externalID := a.Credentials.assumeRole(); roleARN != "" {
 		stsClient := sts.NewFromConfig(cfg)
 		assumeRoleOpts := func(o *stscreds.AssumeRoleOptions) {
-			if a.Credentials.RoleExternalID != "" {
-				o.ExternalID = aws.String(a.Credentials.RoleExternalID)
+			if externalID != "" {
+				o.ExternalID = aws.String(externalID)
 			}
 		}
 
-		provider := stscreds.NewAssumeRoleProvider(stsClient, a.Credentials.Role, assumeRoleOpts)
+		provider := stscreds.NewAssumeRoleProvider(stsClient, roleARN, assumeRoleOpts)
 		cfg.Credentials = aws.NewCredentialsCache(provider)
 	}
 

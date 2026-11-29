@@ -75,9 +75,57 @@ func TestAWSNewConfigFederatedBuildsWithoutContactingAWS(t *testing.T) {
 	assert.Equal(t, "eu-west-1", cfg.Region)
 	require.NotNil(t, cfg.Credentials)
 
-	// Chaining a second role on top keeps working.
+	// Chaining a second role on top keeps working, through then_assume
+	// and through the deprecated role a saved config may still carry.
+	a.Credentials.ThenAssume = &AWSAssumeRole{RoleARN: "arn:aws:iam::210987654321:role/reader", ExternalID: "x"}
+	cfg, err = a.NewAWSConfig(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, cfg.Credentials)
+
+	a.Credentials.ThenAssume = nil
 	a.Credentials.Role = "arn:aws:iam::210987654321:role/reader"
 	cfg, err = a.NewAWSConfig(ctx)
 	require.NoError(t, err)
 	require.NotNil(t, cfg.Credentials)
+}
+
+func TestAWSAssumeRolePrefersThenAssume(t *testing.T) {
+	c := AWSCredentials{
+		ThenAssume:     &AWSAssumeRole{RoleARN: "arn:aws:iam::210987654321:role/new", ExternalID: "new"},
+		Role:           "",
+		RoleExternalID: "",
+	}
+	arn, ext := c.assumeRole()
+	assert.Equal(t, "arn:aws:iam::210987654321:role/new", arn)
+	assert.Equal(t, "new", ext)
+
+	legacy := AWSCredentials{Role: "arn:aws:iam::210987654321:role/old", RoleExternalID: "old"}
+	arn, ext = legacy.assumeRole()
+	assert.Equal(t, "arn:aws:iam::210987654321:role/old", arn)
+	assert.Equal(t, "old", ext)
+}
+
+func TestAWSFederateChecksThenAssume(t *testing.T) {
+	reader := "arn:aws:iam::210987654321:role/reader"
+	cases := []struct {
+		name  string
+		creds AWSCredentials
+		field string
+	}{
+		{"both the new and the deprecated field", AWSCredentials{RoleARN: testRoleARN, Region: "eu-west-1", ThenAssume: &AWSAssumeRole{RoleARN: reader}, Role: reader}, "then_assume"},
+		{"external id without a role", AWSCredentials{RoleARN: testRoleARN, Region: "eu-west-1", ThenAssume: &AWSAssumeRole{ExternalID: "x"}}, "then_assume.role_arn"},
+		{"not a role arn", AWSCredentials{RoleARN: testRoleARN, Region: "eu-west-1", ThenAssume: &AWSAssumeRole{RoleARN: "arn:aws:iam::210987654321:user/bob"}}, "then_assume.role_arn"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.creds.Federate(RawConfig{})
+			var verrs ValidationErrors
+			require.ErrorAs(t, err, &verrs)
+			require.Len(t, verrs.Errors, 1)
+			assert.Equal(t, tc.field, verrs.Errors[0].Field)
+		})
+	}
+
+	ok := AWSCredentials{RoleARN: testRoleARN, Region: "eu-west-1", ThenAssume: &AWSAssumeRole{RoleARN: reader, ExternalID: "x"}}
+	require.NoError(t, ok.Federate(RawConfig{}))
 }
