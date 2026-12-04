@@ -73,6 +73,7 @@ See [Creating a Marmot Plugin](https://marmotdata.io/docs/next/Develop/creating-
 - `validate`: `required` marks the field required; `oneof=a b c` renders a dropdown
 - `sensitive:"true"`: renders as a password field and masks the value
 - `hidden:"true"`: kept in the spec, so Marmot still encrypts and masks it, but not shown in the form
+- `file:"true"`: the value is a path the plugin reads on its own machine, such as a token or certificate file; a host that runs plugins for other people refuses paths it has not allowed
 - `default`: default value
 - `group`: the form section the field belongs to (see below)
 - `show_when`: shows the field only while another field meets a condition:

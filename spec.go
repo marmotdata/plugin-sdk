@@ -66,6 +66,11 @@ type ConfigField struct {
 	// order they first appear, except "Advanced", which is collapsed at the
 	// bottom. A group of only booleans renders as a checklist.
 	Group string `json:"group,omitempty"`
+	// File marks a setting whose value is a path the plugin reads from the
+	// machine it runs on, such as a token, key or certificate file. A host
+	// that runs plugins for other people uses it to refuse paths it has not
+	// allowed, since the plugin would otherwise read any file the host can.
+	File bool `json:"file,omitempty"`
 }
 
 type FieldOption struct {
@@ -105,6 +110,11 @@ type Validation struct {
 // after the operator, is the value, colons included. A tag that does not
 // parse panics: Meta is built at startup, so a typo should stop the
 // plugin rather than leave a field always shown.
+//
+// A `file:"true"` tag marks a setting whose value is a path the plugin
+// reads from its own machine, such as a token or certificate file. Tag
+// every such setting: a host that runs plugins for other people refuses a
+// path it has not allowed.
 //
 // A `group:"<label>"` tag puts a field in a named UI section. On an
 // inline embedded struct the tag applies to every field inside it that
@@ -165,6 +175,7 @@ func generateConfigSpecRecursive(configType interface{}, prefix, inheritedGroup 
 		description := field.Tag.Get("description")
 		sensitive := field.Tag.Get("sensitive") == "true"
 		hidden := field.Tag.Get("hidden") == "true"
+		file := field.Tag.Get("file") == "true"
 		defaultValue := field.Tag.Get("default")
 		validateTag := field.Tag.Get("validate")
 
@@ -194,6 +205,7 @@ func generateConfigSpecRecursive(configType interface{}, prefix, inheritedGroup 
 			Required:    required,
 			Sensitive:   sensitive,
 			Hidden:      hidden,
+			File:        file,
 		}
 
 		if defaultValue != "" {
