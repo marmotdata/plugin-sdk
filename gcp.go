@@ -12,8 +12,14 @@ import (
 	"golang.org/x/oauth2/google/externalaccount"
 )
 
+// Google's token service and the service account impersonation endpoint,
+// variables so tests can stand in for them.
+var (
+	gcpSTSTokenURL         = "https://sts.googleapis.com/v1/token" //nolint:gosec // G101: a URL, not a credential
+	gcpImpersonationURLFmt = "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/%s:generateAccessToken"
+)
+
 const (
-	gcpSTSTokenURL = "https://sts.googleapis.com/v1/token" //nolint:gosec // G101: a URL, not a credential
 	// gcpSTSAudiencePrefix prefixes the provider in the STS exchange request.
 	gcpSTSAudiencePrefix = "//iam.googleapis.com/"
 	// gcpTokenAudiencePrefix prefixes the provider in the aud claim a
@@ -21,7 +27,6 @@ const (
 	gcpTokenAudiencePrefix = "https://iam.googleapis.com/" //nolint:gosec // G101: a URL, not a credential
 	gcpJWTSubjectTokenType = "urn:ietf:params:oauth:token-type:jwt"
 	gcpCloudPlatformScope  = "https://www.googleapis.com/auth/cloud-platform"
-	gcpImpersonationURLFmt = "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/%s:generateAccessToken"
 	gcpProviderDescription = "projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>"
 )
 

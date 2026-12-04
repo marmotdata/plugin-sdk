@@ -9,6 +9,10 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 )
 
+// azureClientOptions configure the Entra ID client; empty is the global
+// cloud. A variable so tests can stand in for Entra ID.
+var azureClientOptions azcore.ClientOptions
+
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // AzureCredentials configures how a plugin authenticates to Azure with
@@ -101,9 +105,11 @@ func (c *AzureCredentials) Credential(ctx context.Context) (azcore.TokenCredenti
 		return nil, ErrNoIdentityToken
 	}
 	cred, err := azidentity.NewWorkloadIdentityCredential(&azidentity.WorkloadIdentityCredentialOptions{
-		TenantID:      c.TenantID,
-		ClientID:      c.ClientID,
-		TokenFilePath: file,
+		ClientOptions:            azureClientOptions,
+		DisableInstanceDiscovery: azureClientOptions.Cloud.ActiveDirectoryAuthorityHost != "",
+		TenantID:                 c.TenantID,
+		ClientID:                 c.ClientID,
+		TokenFilePath:            file,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("creating Azure federated credential: %w", err)

@@ -119,6 +119,8 @@ A system that takes the token itself gets it through one of these, each sending 
 | `IdentityClientAssertion(ctx, ClientAssertionConfig)` | `client-assertion` | An `oauth2.TokenSource` using the token as the client assertion (RFC 7523) |
 | `IdentityTokenExchange(ctx, TokenExchangeConfig)` | `token-exchange` | An `oauth2.TokenSource` swapping the token for the system's own (RFC 8693) |
 
+A database a cloud manages takes a short-lived password made from the cloud's credentials. Keep `AWSDatabaseIdentity`, `GCPDatabaseIdentity` and `AzureDatabaseIdentity` in `aws`, `gcp` and `azure` settings, declare `AWSDatabaseSignIn()`, `GCPDatabaseSignIn()` and `AzureDatabaseSignIn()` (each takes the engine's own trust steps, such as creating the database user), call `FederateDatabase` in `Validate`, and ask `DatabasePassword` for the password each time a connection opens: an RDS IAM authentication token, a Cloud SQL sign-in token of a service account, or an Entra ID token for `AzureOSSRDBMSScope` or `AzureSQLScope`.
+
 To test a plugin that signs in with Marmot's identity, `plugintest.NewIssuer(t)` starts a fake issuer that publishes a discovery document and key set and mints tokens shaped as Marmot's. `issuer.Context(t, ctx, subject, audience)` gives a call context carrying a token, `issuer.Minter(subject)` is the minter to put on a context for a built binary, and `issuer.Verify(token, audience)` checks a token as a fake system would.
 
 ## Protocol
