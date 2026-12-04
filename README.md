@@ -110,6 +110,8 @@ The host derives the audience with `DeriveAudience` and never mints for the one 
 
 `Identity: SignInIdentityKubernetes` is the service account of the cluster the host runs in, which a plugin finds on its own.
 
+To test a plugin that signs in with Marmot's identity, `plugintest.NewIssuer(t)` starts a fake issuer that publishes a discovery document and key set and mints tokens shaped as Marmot's. `issuer.Context(t, ctx, subject, audience)` gives a call context carrying a token, `issuer.Minter(subject)` is the minter to put on a context for a built binary, and `issuer.Verify(token, audience)` checks a token as a fake system would.
+
 ## Protocol
 
 The handshake pins `ProtocolVersion` (currently 1). Bump it on breaking changes to the wire protocol; hosts refuse plugins built against a different version. Adding an RPC is not breaking: old plugins answer it with `Unimplemented`. Regenerate the gRPC code after editing `proto/plugin.proto`:
