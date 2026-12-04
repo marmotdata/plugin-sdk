@@ -110,6 +110,15 @@ The host derives the audience with `DeriveAudience` and never mints for the one 
 
 `Identity: SignInIdentityKubernetes` is the service account of the cluster the host runs in, which a plugin finds on its own.
 
+A system that takes the token itself gets it through one of these, each sending it only to the origin of the config's audience, so nothing redirected or built from another setting carries it elsewhere:
+
+| Helper | Kind | What it does |
+|---|---|---|
+| `IdentityBearerTransport(ctx, audience, base)` | `bearer` | An `http.RoundTripper` that adds `Authorization: Bearer <token>`, read afresh per request |
+| `IdentityHeaderTransport(ctx, audience, header, prefix, base)` | `bearer` | The same, in a header of the system's own |
+| `IdentityClientAssertion(ctx, ClientAssertionConfig)` | `client-assertion` | An `oauth2.TokenSource` using the token as the client assertion (RFC 7523) |
+| `IdentityTokenExchange(ctx, TokenExchangeConfig)` | `token-exchange` | An `oauth2.TokenSource` swapping the token for the system's own (RFC 8693) |
+
 To test a plugin that signs in with Marmot's identity, `plugintest.NewIssuer(t)` starts a fake issuer that publishes a discovery document and key set and mints tokens shaped as Marmot's. `issuer.Context(t, ctx, subject, audience)` gives a call context carrying a token, `issuer.Minter(subject)` is the minter to put on a context for a built binary, and `issuer.Verify(token, audience)` checks a token as a fake system would.
 
 ## Protocol
