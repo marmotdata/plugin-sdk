@@ -10,8 +10,7 @@ import (
 type SpecOption func(spec []ConfigField) []ConfigField
 
 // FieldOverride mutates a single ConfigField in place. Build them with
-// Placeholder, Default, Required or Description and pass them to
-// Override.
+// Placeholder, Description or Group and pass them to Override.
 type FieldOverride func(field *ConfigField)
 
 // DeriveSpec builds a config spec from a plugin config struct and
@@ -67,6 +66,18 @@ func Override(name string, overrides ...FieldOverride) SpecOption {
 // Placeholder sets the placeholder text shown in the UI form.
 func Placeholder(text string) FieldOverride {
 	return func(f *ConfigField) { f.Placeholder = text }
+}
+
+// Description replaces the field's description, for a shared field such
+// as zone whose generic text says less than the plugin can.
+func Description(text string) FieldOverride {
+	return func(f *ConfigField) { f.Description = text }
+}
+
+// Group moves the field to another UI section, for a field that comes
+// from an embedded struct with a group of its own.
+func Group(name string) FieldOverride {
+	return func(f *ConfigField) { f.Group = name }
 }
 
 func removeFields(spec []ConfigField, names []string) []ConfigField {

@@ -28,7 +28,9 @@ type BaseConfig struct {
 	// PostgreSQL servers that hold identical databases. It becomes part of
 	// every MRN the plugin builds with AssetMRN. Empty is the default
 	// zone, which is what a catalog built before zones existed used.
-	Zone string `json:"zone,omitempty" group:"Discovery" description:"Tells this system apart from others of the same technology and becomes part of every asset's MRN"`
+	// The form text is shared by every plugin, so it stays short and general;
+	// plugins should not override it.
+	Zone string `json:"zone,omitempty" group:"Advanced" description:"Only needed to keep two systems of the same kind apart. It becomes part of every asset's ID."`
 }
 
 // ZoneKey is the raw config key holding a plugin's zone.

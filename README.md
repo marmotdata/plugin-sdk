@@ -68,16 +68,30 @@ See [Creating a Marmot Plugin](https://marmotdata.io/docs/next/Develop/creating-
 `GenerateConfigSpec` reflects over your config struct's tags to produce the settings form Marmot renders in its UI:
 
 - `json`: field name
-- `description`: help text
-- `label`: display label (defaults to a title-cased field name)
+- `label`: display label in sentence case, such as `label:"Pull requests"` (defaults to the field name in sentence case, keeping initialisms such as URL and ID)
+- `description`: shown as a tooltip beside the field, so keep it to one or two plain sentences and never name config keys in it
 - `validate`: `required` marks the field required; `oneof=a b c` renders a dropdown
 - `sensitive:"true"`: renders as a password field and masks the value
+- `hidden:"true"`: kept in the spec, so Marmot still encrypts and masks it, but not shown in the form
 - `default`: default value
-- `show_when:"field:value"`: conditional visibility
+- `group`: the form section the field belongs to (see below)
+- `show_when`: shows the field only while another field meets a condition:
+
+| Tag | Shown while |
+|---|---|
+| `show_when:"branches:active"` | `branches` equals `active` |
+| `show_when:"branches:equals:active"` | the same, spelt out |
+| `show_when:"branches:not_equals:all"` | `branches` is anything but `all` |
+| `show_when:"connection:set"` | `connection` has a non-empty value |
+| `show_when:"connection:unset"` | `connection` is empty or absent |
+
+A second part naming an operator is always the operator, so a field shown when another equals the literal `set` is `show_when:"mode:equals:set"`. A tag that does not parse panics when the spec is generated. The field named is a sibling, or a top-level field when no sibling has that name; call `ValidateConfigSpec(spec)` in a test to check every `show_when` names a field that exists. In the JSON spec, equals is sent without an `operator`, so it reads the same to hosts that predate operators.
+
+Fields without a group are shown first. Other groups follow as expanded sections in the order they first appear, except `Advanced`, which is collapsed at the bottom; put anything rarely needed there. A group whose fields are all booleans renders as a checklist. `DeriveSpec` with `Override(name, Description(...), Group(...))` adjusts a field that comes from an embedded struct, such as `zone`.
 
 The `default` tag pre-fills the UI form; call `ApplyDefaults(config, raw)` in `Validate` so defaults also apply to configs written by hand.
 
-`BaseConfig` (embed it inline) adds the standard `tags`, `external_links`, and `filter` fields every plugin supports. Filtering is applied by the host after discovery; plugins only carry the config.
+`BaseConfig` (embed it inline) adds the standard `tags`, `external_links`, `filter` and `zone` fields every plugin supports. Filtering is applied by the host after discovery; plugins only carry the config.
 
 ## Protocol
 

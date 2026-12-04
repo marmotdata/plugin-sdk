@@ -1,6 +1,7 @@
 package pluginsdk
 
 import (
+	"fmt"
 	"reflect"
 	"strconv"
 	"strings"
@@ -18,9 +19,31 @@ const (
 	FieldTypeObject      FieldType = "object"
 )
 
+// Operators a ShowWhen compares with.
+const (
+	// ShowWhenEquals shows the field while Field holds Value. It is the
+	// default, so it is sent as an empty operator and specs read the same
+	// to a host that predates operators.
+	ShowWhenEquals = "equals"
+	// ShowWhenNotEquals shows the field while Field holds anything but Value.
+	ShowWhenNotEquals = "not_equals"
+	// ShowWhenSet shows the field while Field has a non-empty value.
+	ShowWhenSet = "set"
+	// ShowWhenUnset shows the field while Field is empty or absent, such as
+	// the sign-in fields a connection makes unnecessary.
+	ShowWhenUnset = "unset"
+)
+
+// ShowWhen makes a field visible only while another field meets a
+// condition. Field names a sibling, or a top-level field when no sibling
+// has that name.
 type ShowWhen struct {
 	Field string `json:"field"`
 	Value string `json:"value"`
+	// Operator is one of the ShowWhen operators. Empty means equals, so a
+	// spec written before operators existed keeps its meaning. Value is
+	// ignored by set and unset.
+	Operator string `json:"operator,omitempty"`
 }
 
 type ConfigField struct {
@@ -38,7 +61,10 @@ type ConfigField struct {
 	IsArray     bool          `json:"is_array,omitempty"`
 	ShowWhen    *ShowWhen     `json:"show_when,omitempty"`
 	Hidden      bool          `json:"hidden,omitempty"`
-	// Group names the section a field belongs to in the UI, such as "Authentication" or "Advanced"; fields without one are shown first and each group renders as its own collapsed section
+	// Group names the section a field belongs to in the UI. Fields without
+	// one are shown first; other groups follow as expanded sections in the
+	// order they first appear, except "Advanced", which is collapsed at the
+	// bottom. A group of only booleans renders as a checklist.
 	Group string `json:"group,omitempty"`
 }
 
@@ -57,6 +83,28 @@ type Validation struct {
 
 // GenerateConfigSpec builds a config spec from a plugin config struct
 // using reflection over its json/description/validate/... struct tags.
+//
+// A `label:"..."` tag sets the field's label; without one the label is
+// the json name in sentence case. Write labels in sentence case, such as
+// "Pull requests". The description tag is shown as a tooltip beside the
+// field, so keep it to one or two plain sentences and do not name other
+// config keys in it: people see labels, not keys.
+//
+// A `show_when` tag shows the field only while another field meets a
+// condition:
+//
+//   - `show_when:"branches:active"` while branches equals active
+//   - `show_when:"branches:equals:active"` the same, spelt out
+//   - `show_when:"branches:not_equals:all"` while branches is anything but all
+//   - `show_when:"connection:set"` while connection has a value
+//   - `show_when:"connection:unset"` while connection is empty or absent
+//
+// A second part naming an operator is always read as the operator, so a
+// field shown when another equals the literal "set" is written
+// `show_when:"mode:equals:set"`. Everything after the first colon, or
+// after the operator, is the value, colons included. A tag that does not
+// parse panics: Meta is built at startup, so a typo should stop the
+// plugin rather than leave a field always shown.
 //
 // A `group:"<label>"` tag puts a field in a named UI section. On an
 // inline embedded struct the tag applies to every field inside it that
@@ -161,16 +209,12 @@ func generateConfigSpecRecursive(configType interface{}, prefix, inheritedGroup 
 			}
 		}
 
-		// Parse show_when tag for conditional field visibility
-		showWhenTag := field.Tag.Get("show_when")
-		if showWhenTag != "" {
-			parts := strings.SplitN(showWhenTag, ":", 2)
-			if len(parts) == 2 {
-				configField.ShowWhen = &ShowWhen{
-					Field: parts[0],
-					Value: parts[1],
-				}
+		if tag, ok := field.Tag.Lookup("show_when"); ok {
+			showWhen, err := ParseShowWhen(tag)
+			if err != nil {
+				panic(fmt.Sprintf("pluginsdk: field %q: %v", prefix+jsonName, err))
 			}
+			configField.ShowWhen = showWhen
 		}
 
 		// Handle nested structs and arrays of structs
@@ -197,6 +241,85 @@ func generateConfigSpecRecursive(configType interface{}, prefix, inheritedGroup 
 	}
 
 	return fields
+}
+
+// ParseShowWhen parses a show_when struct tag; GenerateConfigSpec
+// documents the syntax. Equals is returned as an empty operator, the form
+// hosts that predate operators understand.
+func ParseShowWhen(tag string) (*ShowWhen, error) {
+	field, rest, ok := strings.Cut(tag, ":")
+	if !ok || field == "" {
+		return nil, fmt.Errorf("show_when %q is not field:value or field:operator[:value]", tag)
+	}
+	op, value, hasValue := strings.Cut(rest, ":")
+	switch op {
+	case ShowWhenSet, ShowWhenUnset:
+		if hasValue {
+			return nil, fmt.Errorf("show_when %q: %s takes no value", tag, op)
+		}
+		return &ShowWhen{Field: field, Operator: op}, nil
+	case ShowWhenEquals, ShowWhenNotEquals:
+		if value == "" {
+			return nil, fmt.Errorf("show_when %q: %s needs a value", tag, op)
+		}
+		if op == ShowWhenEquals {
+			op = ""
+		}
+		return &ShowWhen{Field: field, Operator: op, Value: value}, nil
+	}
+	if rest == "" {
+		return nil, fmt.Errorf("show_when %q needs a value; use %s:unset for an empty field", tag, field)
+	}
+	return &ShowWhen{Field: field, Value: rest}, nil
+}
+
+// ValidateConfigSpec checks every show_when in a spec: its operator is
+// known, it has a value exactly when its operator needs one, and the field
+// it names exists beside it or at the top level. A plugin should call it
+// from a test, since a show_when naming a missing field hides its field
+// for good, or, depending on the operator, never hides it.
+func ValidateConfigSpec(spec []ConfigField) error {
+	return validateSpecLevel(spec, spec, "")
+}
+
+func validateSpecLevel(fields, root []ConfigField, prefix string) error {
+	names := make(map[string]bool, len(fields))
+	for _, f := range fields {
+		names[f.Name] = true
+	}
+	topLevel := make(map[string]bool, len(root))
+	for _, f := range root {
+		topLevel[f.Name] = true
+	}
+	for _, f := range fields {
+		path := prefix + f.Name
+		if w := f.ShowWhen; w != nil {
+			switch {
+			case w.Field == "":
+				return fmt.Errorf("field %q: show_when names no field", path)
+			case w.Field == f.Name:
+				return fmt.Errorf("field %q: show_when names the field itself", path)
+			case !names[w.Field] && !topLevel[w.Field]:
+				return fmt.Errorf("field %q: show_when names %q, which is not in the spec", path, w.Field)
+			}
+			switch w.Operator {
+			case "", ShowWhenEquals, ShowWhenNotEquals:
+				if w.Value == "" {
+					return fmt.Errorf("field %q: show_when on %q needs a value", path, w.Field)
+				}
+			case ShowWhenSet, ShowWhenUnset:
+				if w.Value != "" {
+					return fmt.Errorf("field %q: show_when %s on %q takes no value", path, w.Operator, w.Field)
+				}
+			default:
+				return fmt.Errorf("field %q: show_when operator %q is not one of equals, not_equals, set or unset", path, w.Operator)
+			}
+		}
+		if err := validateSpecLevel(f.Fields, root, path+"."); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func parseOneOfOptions(validateTag string) []FieldOption {
@@ -255,14 +378,31 @@ func inferFieldType(t reflect.Type, sensitive bool) FieldType {
 	}
 }
 
+// labelAcronyms keeps well-known initialisms upper case in derived labels.
+var labelAcronyms = map[string]string{
+	"api": "API", "aws": "AWS", "ca": "CA", "cpu": "CPU", "dns": "DNS", "gcp": "GCP",
+	"http": "HTTP", "https": "HTTPS", "id": "ID", "ids": "IDs", "ip": "IP", "jwt": "JWT",
+	"oauth": "OAuth", "sql": "SQL", "ssh": "SSH", "ssl": "SSL", "tls": "TLS", "ttl": "TTL",
+	"uri": "URI", "url": "URL", "urls": "URLs", "uuid": "UUID",
+}
+
+// toLabel turns a json name into a sentence-case label: "cluster_name"
+// becomes "Cluster name" and "api_url" becomes "API URL".
 func toLabel(fieldName string) string {
 	parts := strings.Split(fieldName, "_")
-	for i, part := range parts {
-		if len(part) > 0 {
-			parts[i] = strings.ToUpper(part[0:1]) + part[1:]
+	out := parts[:0]
+	for _, part := range parts {
+		if part == "" {
+			continue
 		}
+		if a, ok := labelAcronyms[strings.ToLower(part)]; ok {
+			part = a
+		} else if len(out) == 0 {
+			part = strings.ToUpper(part[0:1]) + part[1:]
+		}
+		out = append(out, part)
 	}
-	return strings.Join(parts, " ")
+	return strings.Join(out, " ")
 }
 
 func parseDefault(value string, t reflect.Type) interface{} {
