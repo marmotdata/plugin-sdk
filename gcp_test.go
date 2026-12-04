@@ -33,9 +33,8 @@ func TestGCPFederateKeepsAnExplicitAudience(t *testing.T) {
 	assert.Equal(t, "//iam.googleapis.com/"+testProvider, Audience(raw))
 
 	raw = RawConfig{"audience": "https://elsewhere.example"}
-	err := c.Federate(raw)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "audience must start with")
+	require.NoError(t, c.Federate(raw))
+	assert.Equal(t, "https://iam.googleapis.com/"+testProvider, Audience(raw), "an audience for anything else becomes the provider's")
 }
 
 func TestGCPFederateWithoutProviderLeavesTheConfigAlone(t *testing.T) {

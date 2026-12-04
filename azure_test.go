@@ -21,9 +21,13 @@ func TestAzureFederateDerivesTheAudience(t *testing.T) {
 	require.NoError(t, c.Federate(raw))
 	assert.Equal(t, "api://AzureADTokenExchange", Audience(raw))
 
-	raw = RawConfig{"audience": "api://marmot"}
+	raw = RawConfig{"audience": "api://AzureADTokenExchangeUSGov"}
 	require.NoError(t, c.Federate(raw))
-	assert.Equal(t, "api://marmot", Audience(raw))
+	assert.Equal(t, "api://AzureADTokenExchangeUSGov", Audience(raw), "a sovereign cloud's audience is kept")
+
+	raw = RawConfig{"audience": "marmot"}
+	require.NoError(t, c.Federate(raw))
+	assert.Equal(t, "api://AzureADTokenExchange", Audience(raw))
 }
 
 func TestAzureFederateWithoutIdsLeavesTheConfigAlone(t *testing.T) {

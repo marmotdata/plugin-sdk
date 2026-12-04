@@ -94,6 +94,22 @@ The `default` tag pre-fills the UI form; call `ApplyDefaults(config, raw)` in `V
 
 `BaseConfig` (embed it inline) adds the standard `tags`, `external_links`, `filter` and `zone` fields every plugin supports. Filtering is applied by the host after discovery; plugins only carry the config.
 
+## Sign-in methods
+
+A plugin lists its ways to sign in in `Meta.SignIn`, so Marmot offers them as a choice and asks only for the chosen one's settings. Each `SignInMethod` names its settings in `Fields` and `Required` by path (`url`, or `credentials.role_arn` for one inside an object), with a `Label` and a one-line `Description` of what the person does.
+
+A method with `Identity: SignInIdentityMarmot` signs in with Marmot's workload identity: a short-lived token Marmot mints for the pipeline on every call, with no secret to store. Embed `Federation` in the config, and declare how the system takes the token in `Federation`:
+
+| Kind | The system | Audience |
+|---|---|---|
+| `cloud-sts` with `Cloud` `aws`, `gcp` or `azure` | Swaps the token at its token service. Use `AWSIdentitySignIn()`, `GCPIdentitySignIn()` or `AzureIdentitySignIn()` for the SDK's `credentials` object, or their `...At(path)` forms for settings kept elsewhere | The one the cloud expects |
+| `bearer` | Takes the token on each request | The origin of the URL in the `AudienceFrom` setting |
+| `client-assertion`, `token-exchange` | Swaps it at an OAuth token endpoint | The origin of the URL in the `AudienceFrom` setting |
+
+The host derives the audience with `DeriveAudience` and never mints for the one a config asks for, so a source pointed at another server gets no token yours would accept; call it in `Validate` too and write the result back with `SetAudience`. Read the current token with `IdentityToken(ctx)`, or hand `IdentityTokenFile(ctx)` to a client that re-reads a file. `Trust` lists the steps that make the system trust Marmot, with `{{issuer}}`, `{{issuer_host}}`, `{{jwks_uri}}`, `{{subject}}`, `{{audience}}` and `{{config.<setting>}}` filled in by the host. Call `ValidateSignIn(meta.SignIn, meta.ConfigSpec)` in a test.
+
+`Identity: SignInIdentityKubernetes` is the service account of the cluster the host runs in, which a plugin finds on its own.
+
 ## Protocol
 
 The handshake pins `ProtocolVersion` (currently 1). Bump it on breaking changes to the wire protocol; hosts refuse plugins built against a different version. Adding an RPC is not breaking: old plugins answer it with `Unimplemented`. Regenerate the gRPC code after editing `proto/plugin.proto`:

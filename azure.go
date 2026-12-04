@@ -9,10 +9,6 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
 )
 
-// azureDefaultAudience is the audience Entra expects on a federated
-// identity credential's external token.
-const azureDefaultAudience = "api://AzureADTokenExchange"
-
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // AzureCredentials configures how a plugin authenticates to Azure with
@@ -80,10 +76,10 @@ func (c *AzureCredentials) Federate(raw RawConfig) error {
 	if c.UseDefault {
 		return validationError("use_default", "use_default excludes tenant_id and client_id; a federated pipeline needs no ambient credential")
 	}
-	if audience == "" {
-		audience = azureDefaultAudience
-	}
-	SetAudience(raw, audience)
+	// Entra's sovereign clouds each expect their own audience; anything
+	// else, such as the marker a form sets, means the global one.
+	derived, _ := cloudAudience(CloudAzure, raw, nil)
+	SetAudience(raw, derived)
 	return nil
 }
 

@@ -18,9 +18,9 @@ func TestAWSFederateDerivesTheAudience(t *testing.T) {
 	require.NoError(t, c.Federate(raw))
 	assert.Equal(t, "sts.amazonaws.com", Audience(raw))
 
-	raw = RawConfig{"audience": "marmot-custom"}
+	raw = RawConfig{"audience": "marmot"}
 	require.NoError(t, c.Federate(raw))
-	assert.Equal(t, "marmot-custom", Audience(raw), "a registered client id is kept")
+	assert.Equal(t, "sts.amazonaws.com", Audience(raw), "the host mints for STS's audience whatever the config asked")
 }
 
 func TestAWSFederateWithoutRoleLeavesTheConfigAlone(t *testing.T) {

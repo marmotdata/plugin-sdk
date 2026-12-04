@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -26,7 +27,9 @@ import (
 //	    pluginsdk.GCPConfig  `json:",inline"`
 //	}
 type Federation struct {
-	Audience string `json:"audience,omitempty" group:"Authentication" label:"Audience" description:"Audience of the Marmot identity token. Derived from the credentials' federation settings; set it only when the cloud side expects another"`
+	// The host derives the audience it mints for from the plugin's sign-in
+	// methods (DeriveAudience), so it is not a setting people fill in.
+	Audience string `json:"audience,omitempty" hidden:"true" label:"Audience"`
 }
 
 // Federated reports whether a config asks for identity tokens. It reads
@@ -60,9 +63,10 @@ type IdentityMinter func(ctx context.Context, audience string) (string, error)
 
 var (
 	// ErrNoIdentityMinter is returned to the host when a config federates
-	// but the context carries no minter: open-source Marmot and `marmot
-	// ingest` cannot mint pipeline identities.
-	ErrNoIdentityMinter = errors.New("this configuration federates but this Marmot host cannot mint workload identity tokens; federated plugin credentials need Marmot Cloud or Marmot Enterprise with a workload identity issuer")
+	// but the context carries no minter: a Marmot server without a workload
+	// identity issuer, or a runner (`marmot ingest`), which signs in with
+	// credentials of its own.
+	ErrNoIdentityMinter = errors.New("this configuration signs in with Marmot's identity but this host cannot mint identity tokens; a Marmot server needs a workload identity issuer (an https server.root_url and an encryption key), and a runner signs in with credentials of its own")
 	// ErrNoIdentityToken is returned inside the plugin when federated
 	// credentials are built on a call that carries no token file. The
 	// SDK refuses such calls before the plugin sees them; this covers
@@ -100,6 +104,22 @@ func WithIdentityTokenFile(ctx context.Context, path string) context.Context {
 func IdentityTokenFile(ctx context.Context) (string, bool) {
 	path, ok := ctx.Value(identityTokenFileKey{}).(string)
 	return path, ok && path != ""
+}
+
+// IdentityToken returns the Marmot identity token minted for the current
+// call, read afresh from IdentityTokenFile so a call that outlives one token
+// gets the next. Use it where a plugin presents the token itself, such as a
+// bearer token; the cloud helpers read the file on their own.
+func IdentityToken(ctx context.Context) (string, error) {
+	path, ok := IdentityTokenFile(ctx)
+	if !ok {
+		return "", ErrNoIdentityToken
+	}
+	token, err := os.ReadFile(path) //nolint:gosec // the host's own token file for this call
+	if err != nil {
+		return "", fmt.Errorf("reading the identity token: %w", err)
+	}
+	return strings.TrimSpace(string(token)), nil
 }
 
 // identityTokenRefresh is how often the host rewrites the token file.

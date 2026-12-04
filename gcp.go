@@ -93,10 +93,10 @@ func (c *GCPCredentials) Federate(raw RawConfig) error {
 	if c.CredentialsJSON != "" || c.CredentialsFile != "" {
 		return validationError("workload_identity_provider", "workload_identity_provider excludes credentials_json and credentials_file; a federated pipeline needs no key")
 	}
-	if audience == "" {
+	// Google accepts the provider's name with either prefix; any other
+	// audience, such as the marker a form sets, means the default one.
+	if audience != gcpSTSAudiencePrefix+c.WorkloadIdentityProvider {
 		audience = gcpTokenAudiencePrefix + c.WorkloadIdentityProvider
-	} else if !strings.HasPrefix(audience, gcpTokenAudiencePrefix) && !strings.HasPrefix(audience, gcpSTSAudiencePrefix) {
-		return validationError("audience", "audience must start with "+gcpTokenAudiencePrefix+" or "+gcpSTSAudiencePrefix)
 	}
 	SetAudience(raw, audience)
 	return nil

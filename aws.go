@@ -128,10 +128,9 @@ func (c *AWSCredentials) Federate(raw RawConfig) error {
 	if c.Region == "" {
 		return validationError("region", "region is required with role_arn; the STS exchange and the service calls are regional")
 	}
-	if audience == "" {
-		audience = awsDefaultAudience
-	}
-	SetAudience(raw, audience)
+	// Whatever audience the config asked with, the host mints for the one
+	// STS expects; storing that keeps the config saying what happens.
+	SetAudience(raw, awsDefaultAudience)
 	return nil
 }
 

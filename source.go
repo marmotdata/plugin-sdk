@@ -105,6 +105,8 @@ type Meta struct {
 	Federates bool `json:"federates,omitempty"`
 	// ConnectionTestTimeoutSeconds is how long a connection test may run this plugin's discovery before it is stopped, for a plugin whose discovery is slow even on a small source, such as one that must make its API requests one at a time. Zero leaves the host's default, and the host caps it.
 	ConnectionTestTimeoutSeconds int `json:"connection_test_timeout_seconds,omitempty"`
+	// SignIn lists the ways to sign in, for a plugin with more than one, so the host asks only for the settings of the one chosen. Empty shows every setting.
+	SignIn []SignInMethod `json:"sign_in,omitempty"`
 }
 
 // IdentityScope says what makes one of a plugin's systems different from
