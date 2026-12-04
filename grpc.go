@@ -3,9 +3,11 @@ package pluginsdk
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -45,7 +47,7 @@ func (s *grpcServer) Validate(ctx context.Context, req *proto.ValidateRequest) (
 
 	validated, err := s.validate(config)
 	if err != nil {
-		return nil, err
+		return nil, validationStatus(err)
 	}
 
 	data, err := json.Marshal(validated)
@@ -53,6 +55,50 @@ func (s *grpcServer) Validate(ctx context.Context, req *proto.ValidateRequest) (
 		return nil, fmt.Errorf("marshaling validated config: %w", err)
 	}
 	return &proto.ValidateResponse{ConfigJson: data}, nil
+}
+
+// validationStatus carries a plugin's refusal of a config across the wire:
+// ValidationErrors as InvalidArgument with each setting a field violation,
+// so the host gets them back field by field, and any other error as
+// InvalidArgument with its own text.
+func validationStatus(err error) error {
+	var verrs ValidationErrors
+	if !errors.As(err, &verrs) {
+		return status.Error(codes.InvalidArgument, err.Error())
+	}
+	violations := make([]*errdetails.BadRequest_FieldViolation, len(verrs.Errors))
+	for i, e := range verrs.Errors {
+		violations[i] = &errdetails.BadRequest_FieldViolation{Field: e.Field, Description: e.Message}
+	}
+	st, detailErr := status.New(codes.InvalidArgument, verrs.Error()).WithDetails(&errdetails.BadRequest{FieldViolations: violations})
+	if detailErr != nil {
+		return status.Error(codes.InvalidArgument, verrs.Error())
+	}
+	return st.Err()
+}
+
+// validationFromStatus reads a refusal from validationStatus back: the
+// ValidationErrors the plugin returned, or an error with the plugin's own
+// text, without gRPC's "rpc error: code = ... desc =" wrapper, which means
+// nothing to the person whose settings were refused.
+func validationFromStatus(err error) error {
+	st, ok := status.FromError(err)
+	if !ok {
+		return err
+	}
+	for _, detail := range st.Details() {
+		if br, isBadRequest := detail.(*errdetails.BadRequest); isBadRequest && len(br.GetFieldViolations()) > 0 {
+			verrs := ValidationErrors{Errors: make([]ValidationError, len(br.GetFieldViolations()))}
+			for i, v := range br.GetFieldViolations() {
+				verrs.Errors[i] = ValidationError{Field: v.GetField(), Message: v.GetDescription()}
+			}
+			return verrs
+		}
+	}
+	if st.Code() == codes.InvalidArgument || st.Code() == codes.Unknown {
+		return errors.New(st.Message())
+	}
+	return err
 }
 
 func (s *grpcServer) Discover(ctx context.Context, req *proto.DiscoverRequest) (*proto.DiscoverResponse, error) {
@@ -240,7 +286,7 @@ func (c *grpcClient) Validate(ctx context.Context, config RawConfig) (RawConfig,
 
 	resp, err := c.client.Validate(ctx, &proto.ValidateRequest{ConfigJson: data})
 	if err != nil {
-		return nil, err
+		return nil, validationFromStatus(err)
 	}
 
 	var validated RawConfig
