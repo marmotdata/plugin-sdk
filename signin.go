@@ -40,6 +40,14 @@ type SignInMethod struct {
 	// Federation says how the system takes Marmot's identity token. It is
 	// set exactly when Identity is SignInIdentityMarmot.
 	Federation *FederatedSignIn `json:"federation,omitempty"`
+	// Recommended ranks the methods the host may tag as recommended, 1
+	// first; zero is never recommended. The host tags exactly one: the
+	// offered method with the lowest rank. An identity method is offered only
+	// where the host holds that identity, so ranking the cluster's service
+	// account 1 and Marmot's identity 2 recommends the first inside a cluster
+	// and the second everywhere else. With no ranks, the host recommends the
+	// first identity method it offers.
+	Recommended int `json:"recommended,omitempty"`
 }
 
 // SignInIdentityMarmot is Marmot's own identity: a short-lived token the
@@ -331,14 +339,22 @@ func ValidateSignIn(methods []SignInMethod, spec []ConfigField) error {
 	fields := map[string]bool{}
 	settingPaths(spec, "", fields)
 	ids := map[string]bool{}
+	ranks := map[int]string{}
 	for _, m := range methods {
 		switch {
 		case m.ID == "":
 			return errors.New("a sign-in method has no id")
 		case ids[m.ID]:
 			return fmt.Errorf("sign-in method %q is listed twice", m.ID)
+		case m.Recommended < 0:
+			return fmt.Errorf("sign-in method %q: recommended rank %d is below zero", m.ID, m.Recommended)
+		case m.Recommended > 0 && ranks[m.Recommended] != "":
+			return fmt.Errorf("sign-in methods %q and %q share recommended rank %d", ranks[m.Recommended], m.ID, m.Recommended)
 		}
 		ids[m.ID] = true
+		if m.Recommended > 0 {
+			ranks[m.Recommended] = m.ID
+		}
 		for _, name := range append(append([]string{}, m.Fields...), m.Required...) {
 			if !fields[name] {
 				return fmt.Errorf("sign-in method %q names setting %q, which is not in the spec", m.ID, name)

@@ -73,7 +73,8 @@ func TestValidateSignIn(t *testing.T) {
 		{Name: "workload_identity_provider"}, {Name: "service_account"}, {Name: "tenant_id"}, {Name: "client_id"}}
 	spec := append([]ConfigField{{Name: "host"}, {Name: "api_key"}, {Name: "audience"},
 		{Name: "credentials", Fields: credentials}}, credentials...)
-	good := append(bearerMethods(), SignInMethod{ID: "cluster", Identity: SignInIdentityKubernetes})
+	good := append(bearerMethods(), SignInMethod{ID: "cluster", Identity: SignInIdentityKubernetes, Recommended: 1})
+	good[0].Recommended = 2
 	good[0].Federation.Trust = []TrustStep{{Title: "Trust {{issuer}}", Code: "jwk_set_url = {{jwks_uri}}\naud = {{ audience }} {{config.host}}"}}
 	if err := ValidateSignIn(good, spec); err != nil {
 		t.Fatalf("valid methods: %v", err)
@@ -92,6 +93,8 @@ func TestValidateSignIn(t *testing.T) {
 		want    string
 	}{
 		"duplicate id":          {[]SignInMethod{{ID: "a"}, {ID: "a"}}, "listed twice"},
+		"negative rank":         {[]SignInMethod{{ID: "a", Recommended: -1}}, "below zero"},
+		"shared rank":           {[]SignInMethod{{ID: "a", Recommended: 1}, {ID: "b", Recommended: 1}}, "share recommended rank"},
 		"missing setting":       {[]SignInMethod{{ID: "a", Fields: []string{"nope"}}}, `"nope"`},
 		"missing nested":        {[]SignInMethod{{ID: "a", Fields: []string{"credentials.nope"}}}, `"credentials.nope"`},
 		"no federation":         {[]SignInMethod{marmot(nil)}, "needs a federation"},
