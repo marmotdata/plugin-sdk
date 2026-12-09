@@ -57,7 +57,7 @@ func main() {
 }
 ```
 
-Build the binary with a `marmot-plugin-` name prefix and drop it in `~/.marmot/plugins` (or the directory set by `MARMOT_PLUGINS_DIR`). Marmot discovers it at startup, fetches its metadata, and registers it; a local binary shadows a downloaded core plugin with the same ID. Plugin processes are short-lived: the host spawns the binary per call and kills it, and the SDK runs `Validate` before `Discover` in each process, so state your `Validate` sets on the `Source` is there when `Discover` runs.
+Build the binary with a `marmot-plugin-` name prefix and drop it in `~/.marmot/plugins` (or the directory set by `MARMOT_PLUGINS_DIR`). Marmot discovers it at startup, fetches its metadata and registers it; a local binary shadows a downloaded core plugin with the same ID. Plugin processes are short-lived: the host spawns the binary per call and kills it, and the SDK runs `Validate` before `Discover` in each process, so state your `Validate` sets on the `Source` is there when `Discover` runs.
 
 A `Source` can optionally implement `DataFetcher` to power sample-row previews on asset pages; `Serve` detects it automatically. Test your built binary over the real wire protocol with the `plugintest` package.
 
