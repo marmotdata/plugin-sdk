@@ -50,10 +50,10 @@ Applies to `README.md`, `CONTRIBUTING.md` and agent guidance.
 
 | ID | Rule | Why | Checked by |
 |---|---|---|---|
-| R-AGENT-1 | Agent-maintained files (`AGENTS.md`, `CLAUDE.md`, `RULES.md`, `.agents/`, `.claude/` committed files) hold only repo-wide, public, non-personal content: no home paths, emails, account names, credentials or internal hosts, no machine, shell or editor setup | The repository is public and serves every contributor | `make verify-agent-files`, review |
-| R-AGENT-2 | Personal or machine-specific guidance goes in `CLAUDE.local.md`, `.claude/settings.local.json` or user-level memory, never a tracked file | Same | `make verify-agent-files`, review |
+| R-AGENT-1 | Agent-maintained files (`AGENTS.md`, `CLAUDE.md`, `RULES.md`, `.agents/`) hold only repo-wide, public, non-personal content: no home paths, emails, account names, credentials or internal hosts, no machine, shell or editor setup | The repository is public and serves every contributor | `make verify-agent-files`, review |
+| R-AGENT-2 | Personal or machine-specific guidance goes in `CLAUDE.local.md`, `.claude/` (settings, permissions, local links) or user-level memory, never a tracked file | Same | `make verify-agent-files`, review |
 | R-AGENT-3 | Skills are `.agents/skills/<name>/SKILL.md` with `name` equal to the directory; `.claude/skills` is never committed; `AGENTS.md` names the skill to read for each task | One copy serves every tool | `make verify-agent-files` |
-| R-AGENT-4 | A committed agent definition lists its tools, and a reviewer agent is read-only (`tools: Read, Grep, Glob`) | A reviewer that edits hides its findings in the diff | `make verify-agent-files` |
+| R-AGENT-4 | A committed agent definition lists its tools, and a reviewer agent is read-only | Nothing under `.claude/` is committed any more (D-6) | Retired |
 | R-AGENT-5 | `AGENTS.md` stays under 100 lines | Agents follow short files better | `make verify-agent-files` |
 | R-AGENT-6 | Rule ids are unique and well formed, and every id cited anywhere exists here | A dangling id points nowhere | `make verify-rule-ids` |
 | R-PROC-1 | Stage only your own hunks of shared files (`Makefile`, `AGENTS.md`, `RULES.md`); diff before committing | Others may have unfinished edits in the same file | review |
@@ -73,3 +73,4 @@ repository.
 | D-3 | Rules are traced by grepping their id; there are no per-test trace tags and no mutation gate |
 | D-4 | Plugins may pin any commit of this module, so every commit on `main` builds, passes `make verify` and keeps R-SDK-1 to R-SDK-3 |
 | D-5 | Workload identity tokens go only to the origin of the audience the host derived from the config; the host never mints for an audience a config asks for |
+| D-6 | Nothing under `.claude/` is committed: Claude Code settings and permissions are each person's own, instructions come from `AGENTS.md` and skills from `.agents/skills` |
