@@ -30,3 +30,12 @@ go.work.sum
 # Editor/IDE
 .idea/
 .vscode/
+
+# Pinned tools installed by make
+bin/
+
+# Personal agent configuration and agent worktrees (R-AGENT-2)
+CLAUDE.local.md
+.claude/settings.local.json
+.claude/worktrees/
+.claude/skills
