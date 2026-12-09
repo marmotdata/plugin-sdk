@@ -17,7 +17,7 @@ func MapToMetadata(source interface{}) map[string]interface{} {
 	t := reflect.TypeOf(source)
 	v := reflect.ValueOf(source)
 
-	if t.Kind() == reflect.Ptr {
+	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 		v = v.Elem()
 	}

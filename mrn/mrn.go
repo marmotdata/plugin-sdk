@@ -278,10 +278,7 @@ func ParseMRN(s string) (MRN, error) {
 }
 
 func parseAsset(assetType, providerSegment, name string, legacy bool) MRN {
-	provider, zone := providerSegment, ""
-	if i := strings.Index(providerSegment, "@"); i >= 0 {
-		provider, zone = providerSegment[:i], providerSegment[i+1:]
-	}
+	provider, zone, _ := strings.Cut(providerSegment, "@")
 	m := MRN{
 		Kind:     KindAsset,
 		Type:     sanitize(assetType),

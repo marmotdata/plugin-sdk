@@ -92,13 +92,13 @@ func closeBody(req *http.Request) {
 // OAuth parameter values for the token endpoint helpers.
 const (
 	grantClientCredentials = "client_credentials"
-	grantTokenExchange     = "urn:ietf:params:oauth:grant-type:token-exchange"
-	assertionTypeJWTBearer = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+	grantTokenExchange     = "urn:ietf:params:oauth:grant-type:token-exchange"        //nolint:gosec // G101: an OAuth URN, not a credential
+	assertionTypeJWTBearer = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" //nolint:gosec // G101: an OAuth URN, not a credential
 	// TokenTypeJWT is the subject token type of Marmot's identity token in
 	// a token exchange.
-	TokenTypeJWT = "urn:ietf:params:oauth:token-type:jwt"
+	TokenTypeJWT = "urn:ietf:params:oauth:token-type:jwt" //nolint:gosec // G101: an OAuth URN, not a credential
 	// TokenTypeAccessToken is the requested token type most systems issue.
-	TokenTypeAccessToken = "urn:ietf:params:oauth:token-type:access_token"
+	TokenTypeAccessToken = "urn:ietf:params:oauth:token-type:access_token" //nolint:gosec // G101: an OAuth URN, not a credential
 )
 
 // ClientAssertionConfig is an OAuth client that authenticates with Marmot's

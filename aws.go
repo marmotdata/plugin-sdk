@@ -219,16 +219,17 @@ func (a *AWSConfig) NewAWSConfig(ctx context.Context) (aws.Config, error) {
 		opts = append(opts, config.WithRegion(a.Credentials.Region))
 	}
 
-	if a.Credentials.RoleARN != "" {
+	switch {
+	case a.Credentials.RoleARN != "":
 		// Federated: the default chain is not consulted, even if it
 		// would resolve. The web identity provider goes in below, once
 		// the config exists to build an STS client from.
 		opts = append(opts, config.WithCredentialsProvider(aws.AnonymousCredentials{}))
-	} else if a.Credentials.UseDefault || (a.Credentials.ID == "" && a.Credentials.Profile == "") {
+	case a.Credentials.UseDefault || (a.Credentials.ID == "" && a.Credentials.Profile == ""):
 		if a.Credentials.Profile != "" {
 			opts = append(opts, config.WithSharedConfigProfile(a.Credentials.Profile))
 		}
-	} else {
+	default:
 		if a.Credentials.ID != "" && a.Credentials.Secret != "" {
 			provider := credentials.NewStaticCredentialsProvider(
 				a.Credentials.ID,

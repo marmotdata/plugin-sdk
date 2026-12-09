@@ -20,7 +20,7 @@ import (
 // JSON apply verbatim to string fields (`default:"production"`).
 func ApplyDefaults(config interface{}, raw RawConfig) {
 	v := reflect.ValueOf(config)
-	if v.Kind() != reflect.Ptr || v.IsNil() {
+	if v.Kind() != reflect.Pointer || v.IsNil() {
 		return
 	}
 	v = v.Elem()
@@ -42,7 +42,7 @@ func applyDefaults(v reflect.Value, raw RawConfig) {
 		// Recurse into embedded (inline) config sections.
 		if field.Anonymous {
 			switch fv.Kind() {
-			case reflect.Ptr:
+			case reflect.Pointer:
 				if !fv.IsNil() && fv.Elem().Kind() == reflect.Struct {
 					applyDefaults(fv.Elem(), raw)
 				}

@@ -24,8 +24,8 @@ const (
 	gcpSTSAudiencePrefix = "//iam.googleapis.com/"
 	// gcpTokenAudiencePrefix prefixes the provider in the aud claim a
 	// provider accepts by default.
-	gcpTokenAudiencePrefix = "https://iam.googleapis.com/" //nolint:gosec // G101: a URL, not a credential
-	gcpJWTSubjectTokenType = "urn:ietf:params:oauth:token-type:jwt"
+	gcpTokenAudiencePrefix = "https://iam.googleapis.com/"          //nolint:gosec // G101: a URL, not a credential
+	gcpJWTSubjectTokenType = "urn:ietf:params:oauth:token-type:jwt" //nolint:gosec // G101: an OAuth URN, not a credential
 	gcpCloudPlatformScope  = "https://www.googleapis.com/auth/cloud-platform"
 	gcpProviderDescription = "projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>"
 )

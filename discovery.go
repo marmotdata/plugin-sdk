@@ -19,5 +19,5 @@ type DiscoveryResult struct {
 type ZoneBinding struct {
 	Provider string `json:"provider"`
 	Host     string `json:"host"`
-	Zone string `json:"zone,omitempty"`
+	Zone     string `json:"zone,omitempty"`
 }

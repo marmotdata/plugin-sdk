@@ -34,7 +34,7 @@ type AssetField struct {
 // serving. Assert on Meta.AssetSchemas through plugintest to catch that.
 func AssetSchemaOf(assetFields any, displayName, description string) AssetSchema {
 	t := reflect.TypeOf(assetFields)
-	for t != nil && t.Kind() == reflect.Ptr {
+	for t != nil && t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 	if t == nil || t.Kind() != reflect.Struct {
@@ -78,7 +78,7 @@ func assetTypeOf(t reflect.Type) string {
 		brackets += "[]"
 		t = t.Elem()
 	}
-	if t.Kind() == reflect.Ptr {
+	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 

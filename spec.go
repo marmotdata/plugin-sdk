@@ -134,7 +134,7 @@ func generateConfigSpecRecursive(configType interface{}, prefix, inheritedGroup 
 	var fields []ConfigField
 
 	t := reflect.TypeOf(configType)
-	if t.Kind() == reflect.Ptr {
+	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 
@@ -146,7 +146,7 @@ func generateConfigSpecRecursive(configType interface{}, prefix, inheritedGroup 
 		// Handle inline embedded structs by recursively processing their fields
 		if jsonTag != "" && strings.Contains(jsonTag, "inline") {
 			embeddedType := field.Type
-			if embeddedType.Kind() == reflect.Ptr {
+			if embeddedType.Kind() == reflect.Pointer {
 				embeddedType = embeddedType.Elem()
 			}
 
@@ -232,7 +232,7 @@ func generateConfigSpecRecursive(configType interface{}, prefix, inheritedGroup 
 		// Handle nested structs and arrays of structs
 		if fieldType == FieldTypeObject {
 			nestedType := field.Type
-			if nestedType.Kind() == reflect.Ptr {
+			if nestedType.Kind() == reflect.Pointer {
 				nestedType = nestedType.Elem()
 			}
 
@@ -366,7 +366,7 @@ func inferFieldType(t reflect.Type, sensitive bool) FieldType {
 		return FieldTypePassword
 	}
 
-	if t.Kind() == reflect.Ptr {
+	if t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 

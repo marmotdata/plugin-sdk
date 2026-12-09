@@ -106,7 +106,7 @@ func TestOpenRefusesSwappedBinary(t *testing.T) {
 	other := Build(t, "testdata/queryplugin")
 	data, err := os.ReadFile(other.Path)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(bin.Path, data, 0o755))
+	require.NoError(t, os.WriteFile(bin.Path, data, 0o755)) //nolint:gosec // G703: a path this test built in its own temp directory
 
 	_, err = pluginsdk.Open(bin.Path, sum, nil)
 	require.Error(t, err)
