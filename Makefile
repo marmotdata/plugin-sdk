@@ -39,23 +39,24 @@ verify-agent-files:
 verify-rule-ids:
 	scripts/check-rule-ids.sh
 
-# Prose lint (R-WRITE-*) with a pinned Vale over the README and agent guidance: the rule cases in .vale/fixtures first, then the files. Errors fail; make verify-prose VALE_LEVEL=warning also lists the heuristic warnings.
+# Prose lint (R-WRITE-*) with a pinned Vale over the README and agent guidance: the rule cases in tools/vale/fixtures first, then the files. Errors fail; make verify-prose VALE_LEVEL=warning also lists the heuristic warnings.
 VALE_VERSION := 3.28.1
 VALE ?= bin/tools/vale-$(VALE_VERSION)
 VALE_LEVEL ?= error
+VALE_CONFIG := tools/vale/vale.ini
 PROSE_PATHS = README.md $(wildcard AGENTS.md RULES.md CLAUDE.md CONTRIBUTING.md .agents/skills)
 
 bin/tools/vale-$(VALE_VERSION):
 	scripts/install-vale.sh $(VALE_VERSION) bin/tools
 
 verify-prose: $(VALE)
-	$(VALE) test --coverage .vale/fixtures
-	$(VALE) --minAlertLevel=$(VALE_LEVEL) $(PROSE_PATHS)
+	$(VALE) --config=$(VALE_CONFIG) test --coverage tools/vale/fixtures
+	$(VALE) --config=$(VALE_CONFIG) --minAlertLevel=$(VALE_LEVEL) $(PROSE_PATHS)
 
 # Opt-in pre-commit hook (gofmt and the agent-file check on staged files). Undo with git config --unset core.hooksPath.
 install-hooks:
-	git config core.hooksPath .githooks
-	@echo "pre-commit hook installed from .githooks"
+	git config core.hooksPath scripts/githooks
+	@echo "pre-commit hook installed from scripts/githooks"
 
 # Claude Code reads project skills only from .claude/skills, so link it to .agents/skills locally; the link is gitignored.
 agent-setup:

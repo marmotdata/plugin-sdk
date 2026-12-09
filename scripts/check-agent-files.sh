@@ -7,7 +7,7 @@ cd "$(git rev-parse --show-toplevel)"
 fail=0
 err() { echo "check-agent-files: $*" >&2; fail=1; }
 
-scope='(^|/)(AGENTS|CLAUDE|RULES)\.md$|^\.agents/|^\.claude/|^\.githooks/|^\.github/pull_request_template\.md$'
+scope='(^|/)(AGENTS|CLAUDE|RULES)\.md$|^\.agents/|^\.claude/|^scripts/githooks/|^\.github/pull_request_template\.md$'
 if [ "$#" -gt 0 ]; then
   files=$(printf '%s\n' "$@" | grep -E "$scope" || true)
 else
