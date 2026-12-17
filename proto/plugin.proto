@@ -150,8 +150,9 @@ message TriggerEventMessage {
 // network access, over the go-plugin broker. A plugin built before it, or
 // one the host runs with direct access, never calls it.
 service Host {
-  // Dial opens one TCP connection through the host. The plugin's first
-  // frame names the host and port and carries no data. The host answers
+  // Dial opens one TCP connection through the host, or one connection to a
+  // Unix socket on the host's machine. The plugin's first frame names the
+  // host and port, or the socket, and carries no data. The host answers
   // with one empty frame once it has connected, or ends the stream with a
   // status saying why it refused. After that, each side sends the bytes it
   // writes as data frames; the plugin closing its side closes the
@@ -201,4 +202,7 @@ message NetFrame {
   uint32 port = 2;
   // Bytes written by the sender of the frame.
   bytes data = 3;
+  // Absolute path of a Unix socket to connect to, in place of host and
+  // port; first frame from the plugin only.
+  string unix = 4;
 }

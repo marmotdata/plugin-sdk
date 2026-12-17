@@ -8,7 +8,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -87,7 +89,7 @@ type DialFunc func(ctx context.Context, network, address string) (net.Conn, erro
 
 var stdlibDialer = &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 
-// Dialer returns the function a plugin opens its TCP connections with. In a plugin that runs with network access of its own it is the standard library's dialer. In a brokered one (see Brokered) each connection is opened by the host, which is given the host name as written and resolves it itself; TLS still runs end to end inside the plugin. Pass the context of the call the connections are for.
+// Dialer returns the function a plugin opens its TCP and Unix socket connections with. In a plugin that runs with network access of its own it is the standard library's dialer. In a brokered one (see Brokered) each connection is opened by the host, which is given the host name as written and resolves it itself; TLS still runs end to end inside the plugin. Pass the context of the call the connections are for.
 //
 //	pool.ConnConfig.DialFunc = pluginsdk.Dialer(ctx)
 func Dialer(ctx context.Context) DialFunc {
@@ -163,21 +165,32 @@ func (unresolved) Close()                                {}
 
 // brokeredDial opens a TCP connection through the host.
 func brokeredDial(ctx context.Context, network, address string) (net.Conn, error) {
-	fail := func(err error) (net.Conn, error) {
-		return nil, &net.OpError{Op: "dial", Net: network, Addr: brokeredAddr(address), Err: err}
+	var remote net.Addr = brokeredAddr(address)
+	if network == "unix" {
+		remote = &net.UnixAddr{Name: address, Net: "unix"}
 	}
+	fail := func(err error) (net.Conn, error) {
+		return nil, &net.OpError{Op: "dial", Net: network, Addr: remote, Err: err}
+	}
+	first := &proto.NetFrame{}
 	switch network {
 	case "tcp", "tcp4", "tcp6":
+		host, portText, err := net.SplitHostPort(address)
+		if err != nil {
+			return fail(err)
+		}
+		port, err := strconv.ParseUint(portText, 10, 16)
+		if err != nil || port == 0 || host == "" {
+			return fail(fmt.Errorf("%q is not a host and a numeric port", address))
+		}
+		first.Host, first.Port = host, uint32(port)
+	case "unix":
+		if !filepath.IsAbs(address) {
+			return fail(fmt.Errorf("%q is not the absolute path of a Unix socket", address))
+		}
+		first.Unix = address
 	default:
-		return fail(fmt.Errorf("only TCP connections can be opened through the host, not %q", network))
-	}
-	host, portText, err := net.SplitHostPort(address)
-	if err != nil {
-		return fail(err)
-	}
-	port, err := strconv.ParseUint(portText, 10, 16)
-	if err != nil || port == 0 || host == "" {
-		return fail(fmt.Errorf("%q is not a host and a numeric port", address))
+		return fail(fmt.Errorf("only TCP and Unix socket connections can be opened through the host, not %q", network))
 	}
 	client, err := hostClient()
 	if err != nil {
@@ -189,7 +202,7 @@ func brokeredDial(ctx context.Context, network, address string) (net.Conn, error
 	stopWatching := context.AfterFunc(ctx, cancel)
 	stream, err := client.Dial(streamCtx)
 	if err == nil {
-		err = stream.Send(&proto.NetFrame{Host: host, Port: uint32(port)})
+		err = stream.Send(first)
 	}
 	if err == nil {
 		// The host's first frame says the connection is open; a refusal ends the stream with a status instead.
@@ -209,7 +222,8 @@ func brokeredDial(ctx context.Context, network, address string) (net.Conn, error
 	conn := &brokeredConn{
 		stream:    stream,
 		cancel:    cancel,
-		remote:    brokeredAddr(address),
+		remote:    remote,
+		network:   network,
 		in:        make(chan []byte),
 		out:       make(chan []byte),
 		closed:    make(chan struct{}),
@@ -296,7 +310,9 @@ func isDone(ch <-chan struct{}) bool {
 type brokeredConn struct {
 	stream proto.Host_DialClient
 	cancel context.CancelFunc
-	remote brokeredAddr
+	remote net.Addr
+	// network is the network the caller dialled, for the errors of the connection.
+	network string
 
 	readMu sync.Mutex
 	buf    []byte
@@ -446,7 +462,7 @@ func (c *brokeredConn) Close() error {
 }
 
 func (c *brokeredConn) opError(op string, err error) error {
-	return &net.OpError{Op: op, Net: "tcp", Addr: c.remote, Err: err}
+	return &net.OpError{Op: op, Net: c.network, Addr: c.remote, Err: err}
 }
 
 func (c *brokeredConn) LocalAddr() net.Addr  { return brokeredAddr("plugin") }
@@ -583,10 +599,14 @@ func (h *hostServer) Resolve(ctx context.Context, req *proto.ResolveRequest) (*p
 // DialHandler opens one TCP connection on behalf of a plugin the host runs without network access. host is what the plugin asked for, as it wrote it: usually a DNS name, which the handler resolves and checks itself. Whatever the handler allows is the plugin's whole reach, so it decides everything: which hosts and ports, which addresses a name may resolve to, and how much may flow. The text of a returned error is sent to the plugin; return a gRPC status error to choose its code.
 type DialHandler func(ctx context.Context, host string, port int) (net.Conn, error)
 
+// UnixDialHandler opens one connection to a Unix socket on the host's machine on behalf of a plugin the host runs without network access, for systems that listen on one, such as a local PostgreSQL. path is absolute and cleaned, and is otherwise what the plugin asked for: the handler resolves links and decides whether the socket may be reached. Errors reach the plugin as a DialHandler's do.
+type UnixDialHandler func(ctx context.Context, path string) (net.Conn, error)
+
 // hostServer runs in the host and serves the Host service to one plugin process.
 type hostServer struct {
 	proto.UnimplementedHostServer
 	dial     DialHandler
+	dialUnix UnixDialHandler
 	resolver Resolver
 }
 
@@ -595,10 +615,24 @@ func (h *hostServer) Dial(stream proto.Host_DialServer) error {
 	if err != nil {
 		return err
 	}
-	if first.GetHost() == "" || first.GetPort() == 0 || first.GetPort() > 65535 || len(first.GetData()) > 0 {
-		return status.Error(codes.InvalidArgument, "the first frame of a dial names a host and a port and carries no data")
+	var conn net.Conn
+	switch {
+	case len(first.GetData()) > 0:
+		return status.Error(codes.InvalidArgument, "the first frame of a dial carries no data")
+	case first.GetUnix() != "":
+		// Only a socket file can be asked for: a relative path would depend on the host's working directory, and a name starting with "@" or a zero byte is an abstract socket on Linux.
+		if first.GetHost() != "" || first.GetPort() != 0 || !filepath.IsAbs(first.GetUnix()) || strings.ContainsRune(first.GetUnix(), 0) {
+			return status.Error(codes.InvalidArgument, "a dial to a Unix socket names its absolute path and nothing else")
+		}
+		if h.dialUnix == nil {
+			return status.Error(codes.PermissionDenied, "the host does not open Unix sockets for this plugin")
+		}
+		conn, err = h.dialUnix(stream.Context(), filepath.Clean(first.GetUnix()))
+	case first.GetHost() == "" || first.GetPort() == 0 || first.GetPort() > 65535:
+		return status.Error(codes.InvalidArgument, "the first frame of a dial names a host and a port, or a Unix socket")
+	default:
+		conn, err = h.dial(stream.Context(), first.GetHost(), int(first.GetPort()))
 	}
-	conn, err := h.dial(stream.Context(), first.GetHost(), int(first.GetPort()))
 	if err != nil {
 		if _, isStatus := status.FromError(err); isStatus {
 			return err

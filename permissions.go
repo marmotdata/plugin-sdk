@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -46,13 +47,65 @@ func Capabilities() []Capability {
 	return []Capability{CapabilityDocumentation, CapabilityStatistics, CapabilityRunHistory, CapabilityGlossary, CapabilityZoneBindings, CapabilityDataPreview, CapabilityQuery, CapabilityTools, CapabilityTriggers}
 }
 
-// Permissions is what a plugin declares it needs: the network endpoints it connects to and the capabilities it uses. A host shows them to the person approving the plugin and holds the plugin to them.
+// Permissions is what a plugin declares it needs: the network endpoints it connects to, the local files it opens and the capabilities it uses. A host shows them to the person approving the plugin and holds the plugin to them.
 type Permissions struct {
 	Network      []NetworkRule `json:"network,omitempty"`
+	Files        []FileRule    `json:"files,omitempty"`
 	Capabilities []Capability  `json:"capabilities,omitempty"`
 }
 
-// NetworkRule allows TCP connections to one endpoint. It names the host either directly in Host, which may start with one "*." wildcard label, or through FromConfig, the config setting that holds it. A Host rule carries a fixed Port. A FromConfig rule takes its port from Port, from the setting named by PortFromConfig, from the port written in the host setting itself or, last, from DefaultPort.
+// FileAccess is what a plugin may do with a local file or directory.
+type FileAccess string
+
+const (
+	// FileAccessRead lets the plugin read the path. It is the access of a rule that names none.
+	FileAccessRead FileAccess = "read"
+	// FileAccessReadWrite also lets the plugin change the path, for engines that write beside the file they open, such as a database's journal.
+	FileAccessReadWrite FileAccess = "read_write"
+)
+
+// FileRule allows access to the local file or directory that the config setting named by FromConfig holds. The manifest says which setting and how much access; the path itself is the user's, and the host decides whether to grant it.
+type FileRule struct {
+	FromConfig string     `json:"from_config"`
+	Access     FileAccess `json:"access,omitempty"`
+}
+
+// Writable reports whether the rule lets the plugin change the path.
+func (r FileRule) Writable() bool {
+	return r.Access == FileAccessReadWrite
+}
+
+// Validate checks one file rule.
+func (r FileRule) Validate() error {
+	if !configKeyPattern.MatchString(r.FromConfig) {
+		return fmt.Errorf("from_config %q must name a config setting, such as path or database.path", r.FromConfig)
+	}
+	switch r.Access {
+	case "", FileAccessRead, FileAccessReadWrite:
+		return nil
+	}
+	return fmt.Errorf("access %q must be %s or %s", r.Access, FileAccessRead, FileAccessReadWrite)
+}
+
+// String renders the rule as it is written in a manifest, on one line.
+func (r FileRule) String() string {
+	return fmt.Sprintf("from_config: %s, access: %s", r.FromConfig, r.normalized().Access)
+}
+
+// normalized spells out the default access, so a rule that leaves it out compares equal to one that writes read.
+func (r FileRule) normalized() FileRule {
+	if r.Access == "" {
+		r.Access = FileAccessRead
+	}
+	return r
+}
+
+// covers reports whether r grants at least what other asks for on the same setting.
+func (r FileRule) covers(other FileRule) bool {
+	return r.FromConfig == other.FromConfig && (r.Writable() || !other.Writable())
+}
+
+// NetworkRule allows TCP connections to one endpoint. It names the host either directly in Host, which may start with one "*." wildcard label, or through FromConfig, the config setting that holds it. A FromConfig setting may hold a Unix socket instead, as "unix:" and an absolute path; see AllowsUnix. A Host rule carries a fixed Port. A FromConfig rule takes its port from Port, from the setting named by PortFromConfig, from the port written in the host setting itself or, last, from DefaultPort.
 type NetworkRule struct {
 	Host           string `json:"host,omitempty"`
 	Port           int    `json:"port,omitempty"`
@@ -83,6 +136,9 @@ var (
 // maxManifestBytes caps a manifest, which travels in an image annotation as well as in the binary.
 const maxManifestBytes = 64 << 10
 
+// maxFileRules caps the file rules of one manifest.
+const maxFileRules = 16
+
 // maxNetworkRules caps the network rules of one manifest, so the list stays something a person can review.
 const maxNetworkRules = 64
 
@@ -104,10 +160,13 @@ func ParseManifest(data []byte) (*Manifest, error) {
 	if err := m.Permissions.Validate(); err != nil {
 		return nil, fmt.Errorf("plugin manifest: %w", err)
 	}
+	for i := range m.Permissions.Files {
+		m.Permissions.Files[i] = m.Permissions.Files[i].normalized()
+	}
 	return &m, nil
 }
 
-// Validate checks the permissions against the manifest format: every network rule is well formed and no wider than allowed, and every capability is known and listed once.
+// Validate checks the permissions against the manifest format: every network and file rule is well formed and no wider than allowed, and every capability is known and listed once.
 func (p Permissions) Validate() error {
 	if len(p.Network) > maxNetworkRules {
 		return fmt.Errorf("permissions.network: %d rules is above the %d allowed", len(p.Network), maxNetworkRules)
@@ -118,6 +177,17 @@ func (p Permissions) Validate() error {
 		}
 		if slices.Contains(p.Network[:i], rule) {
 			return fmt.Errorf("permissions.network[%d]: %s is listed twice", i, rule)
+		}
+	}
+	if len(p.Files) > maxFileRules {
+		return fmt.Errorf("permissions.files: %d rules is above the %d allowed", len(p.Files), maxFileRules)
+	}
+	for i, rule := range p.Files {
+		if err := rule.Validate(); err != nil {
+			return fmt.Errorf("permissions.files[%d]: %w", i, err)
+		}
+		if slices.ContainsFunc(p.Files[:i], func(earlier FileRule) bool { return earlier.FromConfig == rule.FromConfig }) {
+			return fmt.Errorf("permissions.files[%d]: from_config %q is listed twice", i, rule.FromConfig)
 		}
 	}
 	known := Capabilities()
@@ -261,15 +331,20 @@ func (p Permissions) HasCapability(capability Capability) bool {
 	return slices.Contains(p.Capabilities, capability)
 }
 
-// Covers reports whether p allows everything other does: each of other's network rules is covered by one of p's, and each of its capabilities is declared by p. A host uses it to tell whether a new version of a plugin stays within what was approved.
+// Covers reports whether p allows everything other does: each of other's network and file rules is covered by one of p's, and each of its capabilities is declared by p. A host uses it to tell whether a new version of a plugin stays within what was approved.
 func (p Permissions) Covers(other Permissions) bool {
 	return p.Diff(other).Empty()
 }
 
 // Equal reports whether p and other declare the same rules and capabilities, in any order.
 func (p Permissions) Equal(other Permissions) bool {
-	if len(p.Network) != len(other.Network) || len(p.Capabilities) != len(other.Capabilities) {
+	if len(p.Network) != len(other.Network) || len(p.Files) != len(other.Files) || len(p.Capabilities) != len(other.Capabilities) {
 		return false
+	}
+	for _, rule := range other.Files {
+		if !slices.ContainsFunc(p.Files, func(own FileRule) bool { return own.normalized() == rule.normalized() }) {
+			return false
+		}
 	}
 	for _, rule := range other.Network {
 		if !slices.Contains(p.Network, rule) {
@@ -288,6 +363,8 @@ func (p Permissions) Equal(other Permissions) bool {
 type PermissionGrowth struct {
 	// Network holds the new version's rules that no approved rule covers: a new host, a wider wildcard or another port.
 	Network []NetworkRule `json:"network,omitempty"`
+	// Files holds the new version's file rules that no approved rule covers: another setting, or write access where only reading was approved.
+	Files []FileRule `json:"files,omitempty"`
 	// Capabilities holds the capabilities the new version adds.
 	Capabilities []Capability `json:"capabilities,omitempty"`
 	// ToolsChanged is set when the new version has tools and its tool manifest differs from the approved one.
@@ -298,7 +375,7 @@ type PermissionGrowth struct {
 
 // Empty reports whether nothing grew.
 func (g PermissionGrowth) Empty() bool {
-	return len(g.Network) == 0 && len(g.Capabilities) == 0 && !g.ToolsChanged && !g.TriggersChanged
+	return len(g.Network) == 0 && len(g.Files) == 0 && len(g.Capabilities) == 0 && !g.ToolsChanged && !g.TriggersChanged
 }
 
 // Diff returns what next allows that p does not. Rules and capabilities that next drops are not growth.
@@ -307,6 +384,11 @@ func (p Permissions) Diff(next Permissions) PermissionGrowth {
 	for _, rule := range next.Network {
 		if !slices.ContainsFunc(p.Network, func(approved NetworkRule) bool { return approved.covers(rule) }) {
 			growth.Network = append(growth.Network, rule)
+		}
+	}
+	for _, rule := range next.Files {
+		if !slices.ContainsFunc(p.Files, func(approved FileRule) bool { return approved.covers(rule) }) {
+			growth.Files = append(growth.Files, rule.normalized())
 		}
 	}
 	for _, capability := range next.Capabilities {
@@ -363,6 +445,36 @@ func (p Permissions) AllowsName(config RawConfig, host string) bool {
 			if endpoint.host == host {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// unixPrefix marks a config value that names a Unix socket rather than a host.
+const unixPrefix = "unix:"
+
+// AllowsUnix reports whether the permissions allow a connection to the Unix socket at path for a plugin running with config: a from_config network rule whose setting holds that socket, or the directory it is in, written as an absolute path with or without a "unix:" prefix. The comparison is of the paths as written; resolving links and deciding whether the socket may be reached at all is the host's part.
+func (p Permissions) AllowsUnix(config RawConfig, path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	path = filepath.Clean(path)
+	for _, rule := range p.Network {
+		if rule.FromConfig == "" {
+			continue
+		}
+		value, _ := configValue(config, rule.FromConfig)
+		text, _ := value.(string)
+		text = strings.TrimPrefix(strings.TrimSpace(text), unixPrefix)
+		// "unix:///run/db.sock" is the same socket as "unix:/run/db.sock".
+		if strings.HasPrefix(text, "//") {
+			text = text[2:]
+		}
+		if !filepath.IsAbs(text) {
+			continue
+		}
+		if allowed := filepath.Clean(text); allowed == path || allowed == filepath.Dir(path) {
+			return true
 		}
 	}
 	return false

@@ -1170,7 +1170,10 @@ type NetFrame struct {
 	// TCP port; first frame from the plugin only.
 	Port uint32 `protobuf:"varint,2,opt,name=port,proto3" json:"port,omitempty"`
 	// Bytes written by the sender of the frame.
-	Data          []byte `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	Data []byte `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	// Absolute path of a Unix socket to connect to, in place of host and
+	// port; first frame from the plugin only.
+	Unix          string `protobuf:"bytes,4,opt,name=unix,proto3" json:"unix,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1224,6 +1227,13 @@ func (x *NetFrame) GetData() []byte {
 		return x.Data
 	}
 	return nil
+}
+
+func (x *NetFrame) GetUnix() string {
+	if x != nil {
+		return x.Unix
+	}
+	return ""
 }
 
 var File_proto_plugin_proto protoreflect.FileDescriptor
@@ -1312,11 +1322,12 @@ const file_proto_plugin_proto_rawDesc = "" +
 	"\x06target\x18\x01 \x01(\tR\x06target\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\rR\x04port\x12\x1a\n" +
 	"\bpriority\x18\x03 \x01(\rR\bpriority\x12\x16\n" +
-	"\x06weight\x18\x04 \x01(\rR\x06weight\"F\n" +
+	"\x06weight\x18\x04 \x01(\rR\x06weight\"Z\n" +
 	"\bNetFrame\x12\x12\n" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\rR\x04port\x12\x12\n" +
-	"\x04data\x18\x03 \x01(\fR\x04data2\xa9\x06\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\x12\x12\n" +
+	"\x04unix\x18\x04 \x01(\tR\x04unix2\xa9\x06\n" +
 	"\x06Source\x12N\n" +
 	"\aGetMeta\x12 .marmot.plugin.v1.GetMetaRequest\x1a!.marmot.plugin.v1.GetMetaResponse\x12Q\n" +
 	"\bValidate\x12!.marmot.plugin.v1.ValidateRequest\x1a\".marmot.plugin.v1.ValidateResponse\x12Q\n" +

@@ -472,8 +472,9 @@ const (
 // network access, over the go-plugin broker. A plugin built before it, or
 // one the host runs with direct access, never calls it.
 type HostClient interface {
-	// Dial opens one TCP connection through the host. The plugin's first
-	// frame names the host and port and carries no data. The host answers
+	// Dial opens one TCP connection through the host, or one connection to a
+	// Unix socket on the host's machine. The plugin's first frame names the
+	// host and port, or the socket, and carries no data. The host answers
 	// with one empty frame once it has connected, or ends the stream with a
 	// status saying why it refused. After that, each side sends the bytes it
 	// writes as data frames; the plugin closing its side closes the
@@ -525,8 +526,9 @@ func (c *hostClient) Resolve(ctx context.Context, in *ResolveRequest, opts ...gr
 // network access, over the go-plugin broker. A plugin built before it, or
 // one the host runs with direct access, never calls it.
 type HostServer interface {
-	// Dial opens one TCP connection through the host. The plugin's first
-	// frame names the host and port and carries no data. The host answers
+	// Dial opens one TCP connection through the host, or one connection to a
+	// Unix socket on the host's machine. The plugin's first frame names the
+	// host and port, or the socket, and carries no data. The host answers
 	// with one empty frame once it has connected, or ends the stream with a
 	// status saying why it refused. After that, each side sends the bytes it
 	// writes as data frames; the plugin closing its side closes the

@@ -142,6 +142,9 @@ permissions:
     - from_config: host
       port_from_config: port
       default_port: 5432
+  files:
+    - from_config: path
+      access: read_write
   capabilities: [documentation, statistics, query]
 ```
 
@@ -171,6 +174,17 @@ Each entry under `network` allows TCP connections to one endpoint:
 
 A `from_config` rule takes its port from `port`, then from the setting named by `port_from_config`, then from the port written in the host setting, then from `default_port`. `ParseManifest` is strict. It refuses unknown keys, a bare `*`, a wildcard over a public suffix such as `*.co.uk`, IP addresses, ranges and a `host` rule without a port.
 
+A `from_config` setting can also hold a Unix socket, written as `unix:` and an absolute path, or as the directory the socket is in. The plugin then dials it with `Dialer(ctx)(ctx, "unix", path)`.
+
+Each entry under `files` allows access to the local file or directory held by one config setting, for plugins that open a file such as a DuckDB or SQLite database:
+
+| Key | Meaning |
+|---|---|
+| `from_config` | The config setting that holds the path |
+| `access` | `read`, the default, or `read_write` for an engine that writes beside the file it opens, such as a journal |
+
+The manifest names the setting and never a path: the path is the user's, and the host asks them to confirm it before it grants access.
+
 Assets and lineage need no declaration. Everything else a plugin does is a capability:
 
 | Capability | Declares that |
@@ -183,7 +197,7 @@ Assets and lineage need no declaration. Everything else a plugin does is a capab
 
 A plugin with a manifest must declare what it does. `Serve` refuses to start a `Source` that implements an interface the manifest leaves out, or that lacks one the manifest declares, and the error names the line to change. A `Discover` that returns an undeclared section fails the same way.
 
-Hosts compare declarations with `Permissions.Covers`, `Permissions.Diff` and `MetaGrowth`, which report what a new version asks for beyond an approved one: a new host, a wider wildcard, another port, a new capability, or a changed tool or trigger manifest. `Permissions.Allows` answers whether a connection is within the rules for a given config. `Permissions.AllowsName` answers the same for a name on any port, for DNS questions.
+Hosts compare declarations with `Permissions.Covers`, `Permissions.Diff` and `MetaGrowth`, which report what a new version asks for beyond an approved one: a new host, a wider wildcard, another port, a new file rule, `read` turned into `read_write`, a new capability, or a changed tool or trigger manifest. `Permissions.Allows` answers whether a connection is within the rules for a given config. `Permissions.AllowsName` answers the same for a name on any port, for DNS questions. `Permissions.AllowsUnix` answers it for a Unix socket.
 
 ## Network access
 
@@ -204,7 +218,7 @@ client := pluginsdk.HTTPClient(ctx)
 conn, err := grpc.NewClient(target, append(pluginsdk.GRPCDialOptions(ctx), grpc.WithTransportCredentials(creds))...)
 ```
 
-With network access of its own, a plugin gets the standard library's dialer from these helpers. Without it (`Brokered()` reports true), the host receives the host name as the plugin wrote it and resolves it itself. TLS still runs inside the plugin, so the host sees only encrypted bytes. Only TCP is available, and a refused connection fails with the host's reason as its error. A connection made any other way, such as `http.DefaultClient` or a driver's default dialer, fails in such a plugin.
+With network access of its own, a plugin gets the standard library's dialer from these helpers. Without it (`Brokered()` reports true), the host receives the host name as the plugin wrote it and resolves it itself. TLS still runs inside the plugin, so the host sees only encrypted bytes. TCP connections and Unix sockets are available, and a refused connection fails with the host's reason as its error. A connection made any other way, such as `http.DefaultClient` or a driver's default dialer, fails in such a plugin.
 
 Such a plugin cannot ask a DNS resolver either. Connecting to a name needs no lookup, because the host resolves the name when it connects. Some drivers look up records themselves, such as the SRV and TXT records behind a `mongodb+srv://` address. Where the driver accepts a resolver or lookup functions, give it `LookupSRV`, `LookupTXT` and `LookupHost`. Where it does not, look the records up in the plugin and hand the driver the result:
 
@@ -239,7 +253,7 @@ bin := plugintest.Build(t, "..").With(pluginsdk.OpenOptions{
 result, err := bin.Discover(ctx, config)
 ```
 
-`plugintest.Allow` checks host names and ports against the permissions and refuses the rest with an error that names the connection. It does not confine the process, so a connection made without the helpers still succeeds in such a test.
+`plugintest.AllowUnix` is the same for `UnixDialHandler`. `plugintest.Allow` checks host names and ports against the permissions and refuses the rest with an error that names the connection. It does not confine the process, so a connection made without the helpers still succeeds in such a test.
 
 ## Hosting plugins
 
@@ -251,6 +265,7 @@ result, err := bin.Discover(ctx, config)
 | `Env` | The whole environment of the process, in place of the host's environment without its `MARMOT_` variables |
 | `ExtraFiles` | File descriptors passed to the process |
 | `DialHandler` | Runs the plugin in brokered mode: the handler opens every connection the plugin asks for, and the plugin is never given Marmot's identity |
+| `UnixDialHandler` | Opens the Unix sockets the plugin dials; without it those dials are refused |
 | `Resolver` | Answers the plugin's `LookupSRV`, `LookupTXT` and `LookupHost` calls; without it they fail in a brokered plugin |
 | `MaxResultBytes` | Caps any one message from the plugin; a larger one fails the call with `ResourceExhausted` |
 | `CallTimeout` | Bounds every call except `WatchTrigger` |

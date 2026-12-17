@@ -12,6 +12,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/marmotdata/plugin-sdk/proto"
 )
 
 func brokered(t *testing.T) {
@@ -87,10 +91,15 @@ func TestBrokeredHelpersNeverFallBackToTheStandardLibrary(t *testing.T) {
 	var dnsErr *net.DNSError
 	require.ErrorAs(t, err, &dnsErr)
 
-	for _, network := range []string{"udp", "unix", "ip4:icmp"} {
+	for _, network := range []string{"udp", "unixgram", "ip4:icmp"} {
 		_, err := Dialer(ctx)(ctx, network, "192.0.2.1:53")
 		require.Error(t, err, network)
-		assert.Contains(t, err.Error(), "only TCP")
+		assert.Contains(t, err.Error(), "only TCP and Unix socket")
+	}
+	for _, socket := range []string{"relative/db.sock", "@abstract", ""} {
+		_, err := Dialer(ctx)(ctx, "unix", socket)
+		require.Error(t, err, socket)
+		assert.Contains(t, err.Error(), "absolute path")
 	}
 	for _, address := range []string{"db.example.com", "db.example.com:postgres", "db.example.com:0", ":5432"} {
 		_, err := Dialer(ctx)(ctx, "tcp", address)
@@ -264,4 +273,38 @@ func TestConnDeadline(t *testing.T) {
 	time.Sleep(80 * time.Millisecond)
 	assert.False(t, isDone(moved))
 	assert.False(t, isDone(d.wait()))
+}
+
+// frames is a Dial stream that hands the server one first frame.
+type frames struct {
+	proto.Host_DialServer
+	first *proto.NetFrame
+}
+
+func (f *frames) Recv() (*proto.NetFrame, error) { return f.first, nil }
+func (f *frames) Context() context.Context       { return context.Background() }
+
+func TestHostRefusesMalformedDials(t *testing.T) {
+	called := false
+	server := &hostServer{
+		dial:     func(context.Context, string, int) (net.Conn, error) { called = true; return nil, io.EOF },
+		dialUnix: func(context.Context, string) (net.Conn, error) { called = true; return nil, io.EOF },
+	}
+	for name, first := range map[string]*proto.NetFrame{
+		"nothing named":             {},
+		"host without port":         {Host: "db.example.com"},
+		"port out of range":         {Host: "db.example.com", Port: 70000},
+		"data in the first frame":   {Host: "db.example.com", Port: 5432, Data: []byte("x")},
+		"relative socket":           {Unix: "run/db.sock"},
+		"abstract socket":           {Unix: "@marmot"},
+		"abstract socket, nul form": {Unix: "\x00marmot"},
+		"nul inside a socket path":  {Unix: "/run/db\x00.sock"},
+		"socket and host together":  {Unix: "/run/db.sock", Host: "db.example.com", Port: 5432},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := server.Dial(&frames{first: first})
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+		})
+	}
+	assert.False(t, called, "a malformed dial must not reach a handler")
 }

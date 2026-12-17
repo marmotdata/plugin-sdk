@@ -455,3 +455,59 @@ func TestBrokeredLookupsAreAnsweredByTheHost(t *testing.T) {
 	_, err = pluginsdk.OpenWithOptions(bin.Path, sum, nil, pluginsdk.OpenOptions{Resolver: dns})
 	require.Error(t, err)
 }
+
+func TestBrokeredUnixSocketGoesThroughTheHost(t *testing.T) {
+	ctx := context.Background()
+	// A short directory: socket paths are limited to about a hundred bytes.
+	dir, err := os.MkdirTemp("", "sock")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	path := dir + "/db.sock"
+	listener, err := net.Listen("unix", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() { _, _ = io.Copy(conn, conn); _ = conn.Close() }()
+		}
+	}()
+
+	refuseTCP := func(context.Context, string, int) (net.Conn, error) {
+		return nil, status.Error(codes.PermissionDenied, "no TCP connections in this test")
+	}
+	permissions := netManifest(t).Permissions
+	config := pluginsdk.RawConfig{"socket": "unix:" + path}
+	var asked []string
+	handler := func(ctx context.Context, socket string) (net.Conn, error) {
+		asked = append(asked, socket)
+		return AllowUnix(permissions, config)(ctx, socket)
+	}
+	bin := Build(t, "testdata/netplugin")
+
+	result, err := bin.With(pluginsdk.OpenOptions{DialHandler: refuseTCP, UnixDialHandler: handler}).Discover(ctx, config)
+	require.NoError(t, err)
+	assert.Equal(t, "over a socket", result.Assets[0].Metadata["socket_echo"])
+	assert.Equal(t, "unix", result.Assets[0].Metadata["socket_network"])
+	assert.Equal(t, []string{path}, asked)
+
+	// The same socket under a setting the manifest does not name as a network target is refused by the handler.
+	other := pluginsdk.RawConfig{"socket": "unix:" + path}
+	deny := AllowUnix(permissions, pluginsdk.RawConfig{})
+	_, err = bin.With(pluginsdk.OpenOptions{DialHandler: refuseTCP, UnixDialHandler: deny}).Discover(ctx, other)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "is not allowed by the plugin's permissions")
+
+	// A host that set no handler for sockets opens none.
+	_, err = bin.With(pluginsdk.OpenOptions{DialHandler: refuseTCP}).Discover(ctx, config)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "does not open Unix sockets")
+
+	// With network access of its own the plugin opens the socket itself.
+	result, err = bin.Discover(ctx, config)
+	require.NoError(t, err)
+	assert.Equal(t, "over a socket", result.Assets[0].Metadata["socket_echo"])
+}

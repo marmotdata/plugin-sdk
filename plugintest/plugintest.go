@@ -184,3 +184,14 @@ func (b Binary) open() (*pluginsdk.PluginProcess, error) {
 	}
 	return pluginsdk.OpenWithOptions(b.Path, sum, hclog.NewNullLogger(), b.Options)
 }
+
+// AllowUnix is Allow for Unix sockets: it opens the sockets permissions allow for a plugin running with config and refuses every other. Set it as OpenOptions.UnixDialHandler beside Allow.
+func AllowUnix(permissions pluginsdk.Permissions, config pluginsdk.RawConfig) pluginsdk.UnixDialHandler {
+	return func(ctx context.Context, path string) (net.Conn, error) {
+		if !permissions.AllowsUnix(config, path) {
+			return nil, status.Errorf(codes.PermissionDenied, "connection to the Unix socket %s is not allowed by the plugin's permissions; name the config setting that holds it under permissions.network in marmot-plugin.yaml", path)
+		}
+		var dialer net.Dialer
+		return dialer.DialContext(ctx, "unix", path)
+	}
+}

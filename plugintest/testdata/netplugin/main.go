@@ -43,6 +43,8 @@ type Config struct {
 	Echo string `json:"echo"`
 	// GRPCTarget is a gRPC server whose health service is called.
 	GRPCTarget string `json:"grpc_target"`
+	// Socket is a Unix socket, written as unix:/path, of a server that returns what it is sent.
+	Socket string `json:"socket"`
 	// Lookup is a domain whose mongodb SRV records, TXT records and addresses are looked up.
 	Lookup string `json:"lookup"`
 	// Extra names a result section to return without declaring it.
@@ -113,6 +115,22 @@ func (s *Source) Discover(ctx context.Context, _ pluginsdk.RawConfig) (*pluginsd
 			return nil, fmt.Errorf("grpc health check: %w", err)
 		}
 		metadata["grpc_health"] = resp.GetStatus().String()
+	}
+	if s.config.Socket != "" {
+		conn, err := pluginsdk.Dialer(ctx)(ctx, "unix", strings.TrimPrefix(s.config.Socket, "unix:"))
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = conn.Close() }()
+		if _, err := conn.Write([]byte("over a socket")); err != nil {
+			return nil, err
+		}
+		got := make([]byte, len("over a socket"))
+		if _, err := io.ReadFull(conn, got); err != nil {
+			return nil, err
+		}
+		metadata["socket_echo"] = string(got)
+		metadata["socket_network"] = conn.RemoteAddr().Network()
 	}
 	if s.config.Lookup != "" {
 		cname, records, err := pluginsdk.LookupSRV(ctx, "mongodb", "tcp", s.config.Lookup)

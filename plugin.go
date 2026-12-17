@@ -67,6 +67,7 @@ type sourcePlugin struct {
 	source Source
 	// dialHandler is set on the host side when the plugin runs without network access of its own.
 	dialHandler DialHandler
+	dialUnix    UnixDialHandler
 	resolver    Resolver
 }
 
@@ -80,7 +81,7 @@ func (p *sourcePlugin) GRPCClient(ctx context.Context, broker *goplugin.GRPCBrok
 	if p.dialHandler != nil {
 		go broker.AcceptAndServe(hostServiceID, func(opts []grpc.ServerOption) *grpc.Server {
 			server := grpc.NewServer(opts...)
-			proto.RegisterHostServer(server, &hostServer{dial: p.dialHandler, resolver: p.resolver})
+			proto.RegisterHostServer(server, &hostServer{dial: p.dialHandler, dialUnix: p.dialUnix, resolver: p.resolver})
 			return server
 		})
 	}

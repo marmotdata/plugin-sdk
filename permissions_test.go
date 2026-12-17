@@ -311,3 +311,103 @@ func TestPermissionsAllowsName(t *testing.T) {
 	}
 	assert.False(t, permissions.AllowsName(RawConfig{}, "cluster0.example.net"), "an unset setting names no host")
 }
+
+func TestParseManifestFileRules(t *testing.T) {
+	m, err := ParseManifest([]byte(manifestWith("  files:\n    - from_config: path\n    - from_config: database.journal\n      access: read_write\n    - from_config: specs\n      access: read\n")))
+	require.NoError(t, err)
+	assert.Equal(t, []FileRule{
+		{FromConfig: "path", Access: FileAccessRead},
+		{FromConfig: "database.journal", Access: FileAccessReadWrite},
+		{FromConfig: "specs", Access: FileAccessRead},
+	}, m.Permissions.Files, "a rule without access reads")
+	assert.False(t, m.Permissions.Files[0].Writable())
+	assert.True(t, m.Permissions.Files[1].Writable())
+
+	for name, tc := range map[string]struct{ files, want string }{
+		"a path in the manifest":   {"    - path: /etc\n", "path"},
+		"no setting":               {"    - access: read\n", "config setting"},
+		"a path as the setting":    {"    - from_config: /etc/passwd\n", "config setting"},
+		"a wildcard as setting":    {"    - from_config: \"*\"\n", "config setting"},
+		"unknown access":           {"    - from_config: path\n      access: write\n", "must be read or read_write"},
+		"execute access":           {"    - from_config: path\n      access: execute\n", "must be read or read_write"},
+		"the same setting twice":   {"    - from_config: path\n    - from_config: path\n      access: read_write\n", "listed twice"},
+		"an unknown key in a rule": {"    - from_config: path\n      recursive: true\n", "recursive"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseManifest([]byte(manifestWith("  files:\n" + tc.files)))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
+
+func TestFileRulesInCoversDiffAndEqual(t *testing.T) {
+	approved := Permissions{Files: []FileRule{{FromConfig: "path"}, {FromConfig: "journal", Access: FileAccessReadWrite}}}
+
+	for name, tc := range map[string]struct {
+		next []FileRule
+		grew []FileRule
+	}{
+		"the same rules":                  {next: approved.Files},
+		"read spelt out":                  {next: []FileRule{{FromConfig: "path", Access: FileAccessRead}}},
+		"write access given up":           {next: []FileRule{{FromConfig: "journal", Access: FileAccessRead}}},
+		"a rule dropped":                  {next: []FileRule{{FromConfig: "journal", Access: FileAccessReadWrite}}},
+		"another setting":                 {next: []FileRule{{FromConfig: "specs"}}, grew: []FileRule{{FromConfig: "specs", Access: FileAccessRead}}},
+		"read turned into read and write": {next: []FileRule{{FromConfig: "path", Access: FileAccessReadWrite}}, grew: []FileRule{{FromConfig: "path", Access: FileAccessReadWrite}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			growth := approved.Diff(Permissions{Files: tc.next})
+			assert.Equal(t, PermissionGrowth{Files: tc.grew}, growth)
+			assert.Equal(t, len(tc.grew) == 0, approved.Covers(Permissions{Files: tc.next}))
+			assert.Equal(t, len(tc.grew) == 0, growth.Empty())
+		})
+	}
+
+	// A plugin that asked for no files and now asks for one grew.
+	assert.False(t, Permissions{}.Covers(approved))
+	growth := MetaGrowth(&Meta{Permissions: &Permissions{}}, &Meta{Permissions: &approved})
+	assert.Equal(t, []FileRule{{FromConfig: "path", Access: FileAccessRead}, {FromConfig: "journal", Access: FileAccessReadWrite}}, growth.Files)
+
+	spelt := Permissions{Files: []FileRule{{FromConfig: "journal", Access: FileAccessReadWrite}, {FromConfig: "path", Access: FileAccessRead}}}
+	assert.True(t, approved.Equal(spelt), "order and a spelt-out default do not make a different declaration")
+	assert.False(t, approved.Equal(Permissions{Files: []FileRule{{FromConfig: "path", Access: FileAccessReadWrite}, {FromConfig: "journal", Access: FileAccessReadWrite}}}))
+	assert.False(t, approved.Equal(Permissions{Files: approved.Files[:1]}))
+	assert.False(t, approved.Equal(Permissions{}))
+}
+
+func TestPermissionsAllowsUnix(t *testing.T) {
+	permissions := Permissions{
+		Network: []NetworkRule{{FromConfig: "host", PortFromConfig: "port", DefaultPort: 5432}, {Host: "db.example.com", Port: 5432}},
+		Files:   []FileRule{{FromConfig: "path"}},
+	}
+	const socket = "/var/run/postgresql/.s.PGSQL.5432"
+
+	for name, tc := range map[string]struct {
+		config RawConfig
+		path   string
+		allow  bool
+	}{
+		"the socket itself":                    {RawConfig{"host": "unix:" + socket}, socket, true},
+		"the socket with a URL-style prefix":   {RawConfig{"host": "unix://" + socket}, socket, true},
+		"the socket's directory":               {RawConfig{"host": "unix:/var/run/postgresql"}, socket, true},
+		"the directory as PostgreSQL takes it": {RawConfig{"host": "/var/run/postgresql"}, socket, true},
+		"a path that needs cleaning":           {RawConfig{"host": "unix:/var/run/postgresql/"}, "/var/run/./postgresql/.s.PGSQL.5432", true},
+		"another socket in another directory":  {RawConfig{"host": "unix:" + socket}, "/var/run/docker.sock", false},
+		"a directory further up":               {RawConfig{"host": "unix:/var/run"}, socket, false},
+		"a path that climbs out":               {RawConfig{"host": "unix:/var/run/postgresql"}, "/var/run/postgresql/../docker.sock", false},
+		"a host name in the setting":           {RawConfig{"host": "db.internal.example.com"}, socket, false},
+		"a relative path in the setting":       {RawConfig{"host": "unix:run/postgresql"}, socket, false},
+		"a relative path asked for":            {RawConfig{"host": "unix:" + socket}, "var/run/postgresql/.s.PGSQL.5432", false},
+		"the setting unset":                    {RawConfig{}, socket, false},
+		"a file rule's setting":                {RawConfig{"path": socket}, socket, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.allow, permissions.AllowsUnix(tc.config, tc.path))
+		})
+	}
+
+	// A socket value is not a host: it allows no TCP connection and no lookup.
+	config := RawConfig{"host": "unix:" + socket}
+	assert.False(t, permissions.Allows(config, "unix", 5432))
+	assert.False(t, permissions.AllowsName(config, socket))
+}
