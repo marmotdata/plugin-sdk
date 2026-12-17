@@ -1,0 +1,11 @@
+schema_version: 1
+name: net
+display_name: Net
+description: Test plugin for brokered networking
+category: test
+icon: net
+permissions:
+  network:
+    - from_config: url
+      default_port: 443
+  capabilities: [documentation]

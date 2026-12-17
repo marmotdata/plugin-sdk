@@ -1,0 +1,15 @@
+schema_version: 1
+name: net
+display_name: Net
+description: Test plugin for brokered networking
+category: test
+icon: net
+permissions:
+  network:
+    - from_config: url
+      default_port: 443
+    - from_config: echo
+      default_port: 7
+    - from_config: grpc_target
+      default_port: 443
+  capabilities: [documentation, data_preview]

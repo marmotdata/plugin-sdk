@@ -185,9 +185,81 @@ A plugin with a manifest must declare what it does. `Serve` refuses to start a `
 
 Hosts compare declarations with `Permissions.Covers`, `Permissions.Diff` and `MetaGrowth`, which report what a new version asks for beyond an approved one: a new host, a wider wildcard, another port, a new capability, or a changed tool or trigger manifest. `Permissions.Allows` answers whether a connection is within the rules for a given config. `Permissions.AllowsName` answers the same for a name on any port, for DNS questions.
 
+## Network access
+
+A host can run a plugin without network access of its own and open each connection for it, after checking the connection against the plugin's permissions. Use the SDK's helpers for every connection, and the same binary works both ways:
+
+| Helper | Use it for |
+|---|---|
+| `Dialer(ctx)` | A dial function with the signature of `net.Dialer.DialContext`, for drivers that take one, such as `pgx` |
+| `HTTPClient(ctx)`, `HTTPTransport(ctx)` | Every HTTP request, and the HTTP client option of the SDKs the plugin uses |
+| `GRPCDialOptions(ctx)` | Options to add to `grpc.NewClient` |
+| `LookupSRV`, `LookupTXT`, `LookupHost` | DNS questions a driver needs answered before it connects, with the signatures of `net.Resolver` |
+
+```go
+pool.ConnConfig.DialFunc = pluginsdk.Dialer(ctx)
+
+client := pluginsdk.HTTPClient(ctx)
+
+conn, err := grpc.NewClient(target, append(pluginsdk.GRPCDialOptions(ctx), grpc.WithTransportCredentials(creds))...)
+```
+
+With network access of its own, a plugin gets the standard library's dialer from these helpers. Without it (`Brokered()` reports true), the host receives the host name as the plugin wrote it and resolves it itself. TLS still runs inside the plugin, so the host sees only encrypted bytes. Only TCP is available, and a refused connection fails with the host's reason as its error. A connection made any other way, such as `http.DefaultClient` or a driver's default dialer, fails in such a plugin.
+
+Such a plugin cannot ask a DNS resolver either. Connecting to a name needs no lookup, because the host resolves the name when it connects. Some drivers look up records themselves, such as the SRV and TXT records behind a `mongodb+srv://` address. Where the driver accepts a resolver or lookup functions, give it `LookupSRV`, `LookupTXT` and `LookupHost`. Where it does not, look the records up in the plugin and hand the driver the result:
+
+```go
+_, servers, err := pluginsdk.LookupSRV(ctx, "mongodb", "tcp", "cluster0.example.net")
+// build a mongodb:// address from the servers and the options in the TXT record, and set the driver's dialer to pluginsdk.Dialer(ctx)
+```
+
+The host answers only for names the plugin's permissions cover, and a lookup it refuses fails with a `*net.DNSError`.
+
+A plugin run this way may see none of the server's files or environment. The SDK therefore builds the time zone database and a set of root certificates into every plugin binary. We recommend building the binary with `CGO_ENABLED=0`, so that it does not depend on the libraries of the machine it runs on.
+
+Such a plugin also gets credentials only from its own configuration, and the credential helpers fail with `ErrAmbientCredentials` for anything else:
+
+| Helper | Accepted | Refused |
+|---|---|---|
+| `AWSConfig.NewAWSConfig` | `id` and `secret`, with or without `then_assume` | the default chain, `use_default`, `profile`, the instance metadata service, `role_arn` |
+| `GCPCredentials.TokenSource` | `credentials_json`, or a `credentials_file` in a directory the plugin may read | Application Default Credentials, `workload_identity_provider` |
+| `AzureCredentials.Credential` | nothing: use the connection string or key settings of the plugin | `use_default`, `tenant_id` with `client_id` |
+| `IdentityToken` and the `Identity...` helpers | nothing | Marmot's identity token |
+
+The accepted AWS and Google Cloud paths send their requests through the host like every other connection.
+
+To test a plugin against its own manifest, open it with a handler that allows only what the manifest declares:
+
+```go
+manifest, err := pluginsdk.ParseManifest(manifestYAML)
+require.NoError(t, err)
+bin := plugintest.Build(t, "..").With(pluginsdk.OpenOptions{
+	DialHandler: plugintest.Allow(manifest.Permissions, config),
+})
+result, err := bin.Discover(ctx, config)
+```
+
+`plugintest.Allow` checks host names and ports against the permissions and refuses the rest with an error that names the connection. It does not confine the process, so a connection made without the helpers still succeeds in such a test.
+
+## Hosting plugins
+
+`Open` launches a plugin binary whose sha256 the host recorded when it first trusted it. `OpenWithOptions` takes the same arguments and an `OpenOptions`:
+
+| Option | Effect |
+|---|---|
+| `Cmd` | Launches the plugin through the host's own launcher. The host checks the binary itself and hands the launcher what it checked, because nothing is hashed for a custom command |
+| `Env` | The whole environment of the process, in place of the host's environment without its `MARMOT_` variables |
+| `ExtraFiles` | File descriptors passed to the process |
+| `DialHandler` | Runs the plugin in brokered mode: the handler opens every connection the plugin asks for, and the plugin is never given Marmot's identity |
+| `Resolver` | Answers the plugin's `LookupSRV`, `LookupTXT` and `LookupHost` calls; without it they fail in a brokered plugin |
+| `MaxResultBytes` | Caps any one message from the plugin; a larger one fails the call with `ResourceExhausted` |
+| `CallTimeout` | Bounds every call except `WatchTrigger` |
+
+`DialHandler` receives the host name as the plugin wrote it, so the handler decides which names, ports and resolved addresses are allowed. Setting it confines nothing: keeping the process off the network is the job of the launcher in `Cmd`. Check `Meta.HasHostCapability(HostCapabilityBrokeredNet)` before running a plugin this way, since a plugin built against an older SDK does not use the handler.
+
 ## Protocol
 
-The handshake pins `ProtocolVersion`, which is 1. Bump it on breaking changes to the wire protocol; hosts refuse plugins built against a different version. Adding an RPC is not breaking: old plugins answer it with `Unimplemented`. Regenerate the gRPC code after editing `proto/plugin.proto`:
+The handshake pins `ProtocolVersion`, which is 1. Bump it on breaking changes to the wire protocol; hosts refuse plugins built against a different version. Adding an RPC is not breaking: old plugins answer it with `Unimplemented`. The `Host` service in the same file runs the other way: the host serves it to a brokered plugin over the go-plugin broker, and a plugin built before it never calls it. Regenerate the gRPC code after editing `proto/plugin.proto`:
 
 ```sh
 protoc --go_out=. --go_opt=paths=source_relative \

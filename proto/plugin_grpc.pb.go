@@ -2,7 +2,7 @@
 // versions:
 // - protoc-gen-go-grpc v1.6.2
 // - protoc             v7.36.2
-// source: plugin.proto
+// source: proto/plugin.proto
 
 package proto
 
@@ -456,5 +456,168 @@ var Source_ServiceDesc = grpc.ServiceDesc{
 			ServerStreams: true,
 		},
 	},
-	Metadata: "plugin.proto",
+	Metadata: "proto/plugin.proto",
+}
+
+const (
+	Host_Dial_FullMethodName    = "/marmot.plugin.v1.Host/Dial"
+	Host_Resolve_FullMethodName = "/marmot.plugin.v1.Host/Resolve"
+)
+
+// HostClient is the client API for Host service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// Host is served by the Marmot host to a plugin it runs without direct
+// network access, over the go-plugin broker. A plugin built before it, or
+// one the host runs with direct access, never calls it.
+type HostClient interface {
+	// Dial opens one TCP connection through the host. The plugin's first
+	// frame names the host and port and carries no data. The host answers
+	// with one empty frame once it has connected, or ends the stream with a
+	// status saying why it refused. After that, each side sends the bytes it
+	// writes as data frames; the plugin closing its side closes the
+	// connection, and the stream ends when the remote end does.
+	Dial(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[NetFrame, NetFrame], error)
+	// Resolve answers one DNS question for a plugin that cannot ask a
+	// resolver itself: the addresses of a name, its SRV records or its TXT
+	// records. The host decides which names it answers for and which
+	// addresses it gives out.
+	Resolve(ctx context.Context, in *ResolveRequest, opts ...grpc.CallOption) (*ResolveResponse, error)
+}
+
+type hostClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewHostClient(cc grpc.ClientConnInterface) HostClient {
+	return &hostClient{cc}
+}
+
+func (c *hostClient) Dial(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[NetFrame, NetFrame], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &Host_ServiceDesc.Streams[0], Host_Dial_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[NetFrame, NetFrame]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Host_DialClient = grpc.BidiStreamingClient[NetFrame, NetFrame]
+
+func (c *hostClient) Resolve(ctx context.Context, in *ResolveRequest, opts ...grpc.CallOption) (*ResolveResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolveResponse)
+	err := c.cc.Invoke(ctx, Host_Resolve_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// HostServer is the server API for Host service.
+// All implementations must embed UnimplementedHostServer
+// for forward compatibility.
+//
+// Host is served by the Marmot host to a plugin it runs without direct
+// network access, over the go-plugin broker. A plugin built before it, or
+// one the host runs with direct access, never calls it.
+type HostServer interface {
+	// Dial opens one TCP connection through the host. The plugin's first
+	// frame names the host and port and carries no data. The host answers
+	// with one empty frame once it has connected, or ends the stream with a
+	// status saying why it refused. After that, each side sends the bytes it
+	// writes as data frames; the plugin closing its side closes the
+	// connection, and the stream ends when the remote end does.
+	Dial(grpc.BidiStreamingServer[NetFrame, NetFrame]) error
+	// Resolve answers one DNS question for a plugin that cannot ask a
+	// resolver itself: the addresses of a name, its SRV records or its TXT
+	// records. The host decides which names it answers for and which
+	// addresses it gives out.
+	Resolve(context.Context, *ResolveRequest) (*ResolveResponse, error)
+	mustEmbedUnimplementedHostServer()
+}
+
+// UnimplementedHostServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedHostServer struct{}
+
+func (UnimplementedHostServer) Dial(grpc.BidiStreamingServer[NetFrame, NetFrame]) error {
+	return status.Error(codes.Unimplemented, "method Dial not implemented")
+}
+func (UnimplementedHostServer) Resolve(context.Context, *ResolveRequest) (*ResolveResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Resolve not implemented")
+}
+func (UnimplementedHostServer) mustEmbedUnimplementedHostServer() {}
+func (UnimplementedHostServer) testEmbeddedByValue()              {}
+
+// UnsafeHostServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to HostServer will
+// result in compilation errors.
+type UnsafeHostServer interface {
+	mustEmbedUnimplementedHostServer()
+}
+
+func RegisterHostServer(s grpc.ServiceRegistrar, srv HostServer) {
+	// If the following call panics, it indicates UnimplementedHostServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&Host_ServiceDesc, srv)
+}
+
+func _Host_Dial_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(HostServer).Dial(&grpc.GenericServerStream[NetFrame, NetFrame]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type Host_DialServer = grpc.BidiStreamingServer[NetFrame, NetFrame]
+
+func _Host_Resolve_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(HostServer).Resolve(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Host_Resolve_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(HostServer).Resolve(ctx, req.(*ResolveRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// Host_ServiceDesc is the grpc.ServiceDesc for Host service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var Host_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "marmot.plugin.v1.Host",
+	HandlerType: (*HostServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "Resolve",
+			Handler:    _Host_Resolve_Handler,
+		},
+	},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "Dial",
+			Handler:       _Host_Dial_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
+		},
+	},
+	Metadata: "proto/plugin.proto",
 }

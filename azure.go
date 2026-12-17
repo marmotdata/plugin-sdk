@@ -92,7 +92,14 @@ func (c *AzureCredentials) Federate(raw RawConfig) error {
 // in IdentityTokenFile as a client assertion; Entra's SDK reads the
 // file again at every token request, so a long run follows the host's
 // refreshes. Neither method contacts Azure until the first token request.
+// In a plugin the host runs sandboxed (see Brokered) both methods fail with ErrAmbientCredentials: one uses Marmot's identity and the other the server's own credential, so such a plugin signs in with the connection string or key its own settings carry.
 func (c *AzureCredentials) Credential(ctx context.Context) (azcore.TokenCredential, error) {
+	if Brokered() {
+		if c.Federated() {
+			return nil, ambientCredentials("tenant_id and client_id sign in with Marmot's identity; use the connection string or key settings of the plugin")
+		}
+		return nil, ambientCredentials("the Marmot server's own Azure credential (use_default) is not available; use the connection string or key settings of the plugin")
+	}
 	if !c.Federated() {
 		cred, err := azidentity.NewDefaultAzureCredential(nil)
 		if err != nil {

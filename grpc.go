@@ -266,6 +266,16 @@ func decodeQueryRequest(configJSON, queryJSON []byte) (RawConfig, QueryRequest, 
 // onto the plugin's gRPC service.
 type grpcClient struct {
 	client proto.SourceClient
+	// brokered is set for a plugin the host runs sandboxed, which is never handed Marmot's identity.
+	brokered bool
+}
+
+// identityFor is the package's identityFor for this plugin: a sandboxed plugin gets no identity token, so a config that asks for one is refused before anything is minted.
+func (c *grpcClient) identityFor(ctx context.Context, config RawConfig) (string, func() error, error) {
+	if c.brokered && Federated(config) {
+		return "", func() error { return nil }, fmt.Errorf("%w: this configuration signs in with Marmot's identity, which a sandboxed plugin is not given", ErrAmbientCredentials)
+	}
+	return identityFor(ctx, config)
 }
 
 func (c *grpcClient) GetMeta(ctx context.Context) (*Meta, error) {
@@ -305,7 +315,7 @@ func (c *grpcClient) Discover(ctx context.Context, config RawConfig) (*Discovery
 		return nil, fmt.Errorf("marshaling config: %w", err)
 	}
 
-	tokenFile, stop, err := identityFor(ctx, config)
+	tokenFile, stop, err := c.identityFor(ctx, config)
 	if err != nil {
 		return nil, err
 	}
@@ -336,7 +346,7 @@ func (c *grpcClient) FetchSampleData(ctx context.Context, config RawConfig, a *A
 		return nil, nil, fmt.Errorf("marshaling asset: %w", err)
 	}
 
-	tokenFile, stop, err := identityFor(ctx, config)
+	tokenFile, stop, err := c.identityFor(ctx, config)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -363,6 +373,9 @@ func (c *grpcClient) FetchSampleData(ctx context.Context, config RawConfig, a *A
 // A federated config that arrived without one is refused here, before
 // the plugin builds a credential that would fail less clearly.
 func withIdentity(ctx context.Context, config RawConfig, file string) (context.Context, error) {
+	if Brokered() && (file != "" || Federated(config)) {
+		return ctx, fmt.Errorf("%w: this configuration signs in with Marmot's identity", ErrAmbientCredentials)
+	}
 	if file == "" {
 		if Federated(config) {
 			return ctx, fmt.Errorf("%w: the host sent none for audience %q", ErrNoIdentityToken, Audience(config))
@@ -378,7 +391,7 @@ func (c *grpcClient) PlanQuery(ctx context.Context, config RawConfig, req QueryR
 		return nil, err
 	}
 
-	tokenFile, stop, err := identityFor(ctx, config)
+	tokenFile, stop, err := c.identityFor(ctx, config)
 	if err != nil {
 		return nil, err
 	}
@@ -410,7 +423,7 @@ func (c *grpcClient) ExecuteQuery(ctx context.Context, config RawConfig, req Que
 		return nil, err
 	}
 
-	tokenFile, stop, err := identityFor(ctx, config)
+	tokenFile, stop, err := c.identityFor(ctx, config)
 	if err != nil {
 		return nil, err
 	}
@@ -629,7 +642,7 @@ func (c *grpcClient) callTool(ctx context.Context, config RawConfig, req ToolReq
 		return fmt.Errorf("marshaling tool request: %w", err)
 	}
 
-	tokenFile, stop, err := identityFor(ctx, config)
+	tokenFile, stop, err := c.identityFor(ctx, config)
 	if err != nil {
 		return err
 	}
@@ -724,7 +737,7 @@ func (c *grpcClient) WatchTrigger(ctx context.Context, config RawConfig, trigger
 	if err != nil {
 		return nil, fmt.Errorf("marshaling trigger parameters: %w", err)
 	}
-	tokenFile, stop, err := identityFor(ctx, config)
+	tokenFile, stop, err := c.identityFor(ctx, config)
 	if err != nil {
 		return nil, err
 	}

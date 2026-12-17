@@ -86,6 +86,7 @@ func prepareServe(config *ServeConfig) error {
 		config.Meta.SupportsTriggers, config.Meta.Triggers, config.Meta.TriggersDigest = true, specs, TriggersDigest(specs)
 	}
 	config.Meta.ProtocolVersion = ProtocolVersion
+	config.Meta.HostCapabilities = []string{HostCapabilityBrokeredNet}
 
 	config.Meta.Permissions = nil
 	if config.Manifest == nil {

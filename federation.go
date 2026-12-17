@@ -25,6 +25,8 @@ import (
 // address the token is sent to (DeriveAudience), and refuses to send the
 // token anywhere else, so a request redirected or built from another
 // setting never carries a token to a server it was not minted for.
+//
+// A plugin the host runs sandboxed (see Brokered) is never given the token, and each helper fails there with ErrAmbientCredentials.
 
 // ErrIdentityTargetMismatch is returned when a request or a token endpoint
 // is not at the origin the identity token's audience names.
@@ -43,6 +45,9 @@ func IdentityBearerTransport(ctx context.Context, audience string, base http.Rou
 // takes the token in a header of its own, such as Grafana's
 // X-JWT-Assertion, with prefix before it ("" for the bare token).
 func IdentityHeaderTransport(ctx context.Context, audience, header, prefix string, base http.RoundTripper) (http.RoundTripper, error) {
+	if Brokered() {
+		return nil, ambientCredentials("Marmot's identity token is not given to this plugin")
+	}
 	path, ok := IdentityTokenFile(ctx)
 	if !ok {
 		return nil, ErrNoIdentityToken
@@ -175,6 +180,9 @@ func IdentityTokenExchange(ctx context.Context, c TokenExchangeConfig) (oauth2.T
 // identityTokenSource posts form, with extra and the identity token as
 // tokenParam, to tokenURL for each new token.
 func identityTokenSource(ctx context.Context, audience, tokenURL string, client *http.Client, form, extra url.Values, tokenParam string) (oauth2.TokenSource, error) {
+	if Brokered() {
+		return nil, ambientCredentials("Marmot's identity token is not given to this plugin")
+	}
 	path, ok := IdentityTokenFile(ctx)
 	if !ok {
 		return nil, ErrNoIdentityToken

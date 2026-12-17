@@ -11,6 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
+	"github.com/aws/aws-sdk-go-v2/feature/ec2/imds"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"sigs.k8s.io/yaml"
 )
@@ -134,6 +135,21 @@ func (c *AWSCredentials) Federate(raw RawConfig) error {
 	return nil
 }
 
+// checkBrokered refuses every way of signing in that takes credentials from the machine the plugin runs on.
+func (c *AWSCredentials) checkBrokered() error {
+	switch {
+	case c.RoleARN != "":
+		return ambientCredentials("role_arn signs in with Marmot's identity; set id and secret")
+	case c.Profile != "":
+		return ambientCredentials("profile reads a credentials file on the Marmot server; set id and secret")
+	case c.ID == "" || c.Secret == "":
+		return ambientCredentials("the AWS default credential chain and the instance metadata service are not available; set id and secret")
+	case c.UseDefault:
+		return ambientCredentials("use_default takes the Marmot server's own AWS credentials; turn it off and keep id and secret")
+	}
+	return nil
+}
+
 var ErrEndpointNotFound = fmt.Errorf("endpoint not found")
 
 func ExtractAWSConfig(rawConfig map[string]interface{}) (*AWSConfig, error) {
@@ -155,6 +171,11 @@ func DetectAWSCredentials(ctx context.Context) *AWSCredentialStatus {
 	status := &AWSCredentialStatus{
 		Available: false,
 		Sources:   []string{},
+	}
+
+	if Brokered() {
+		status.Error = ErrAmbientCredentials.Error()
+		return status
 	}
 
 	if os.Getenv("AWS_ACCESS_KEY_ID") != "" && os.Getenv("AWS_SECRET_ACCESS_KEY") != "" {
@@ -212,8 +233,22 @@ func contains(slice []string, item string) bool {
 	return false
 }
 
+// NewAWSConfig builds the AWS configuration the credentials describe. In a plugin the host runs sandboxed (see Brokered) the requests go through the host and only static keys are accepted, optionally followed by then_assume: the default chain, a profile, the instance metadata service and Marmot's identity are refused with ErrAmbientCredentials.
 func (a *AWSConfig) NewAWSConfig(ctx context.Context) (aws.Config, error) {
 	var opts []func(*config.LoadOptions) error
+
+	if Brokered() {
+		if err := a.Credentials.checkBrokered(); err != nil {
+			return aws.Config{}, err
+		}
+		// Nothing is read from the machine: no shared files, no metadata service, and every request leaves through the host.
+		opts = append(opts,
+			config.WithHTTPClient(HTTPClient(ctx)),
+			config.WithEC2IMDSClientEnableState(imds.ClientDisabled),
+			config.WithSharedConfigFiles([]string{}),
+			config.WithSharedCredentialsFiles([]string{}),
+		)
+	}
 
 	if a.Credentials.Region != "" {
 		opts = append(opts, config.WithRegion(a.Credentials.Region))

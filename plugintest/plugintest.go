@@ -15,17 +15,45 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/hashicorp/go-hclog"
 	pluginsdk "github.com/marmotdata/plugin-sdk"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // Binary is a built plugin binary under test.
 type Binary struct {
 	Path string
+	// Options are the host options every call opens the plugin with; the zero value is a plain Open. Set DialHandler, for example with Allow, to run the plugin in brokered mode.
+	Options pluginsdk.OpenOptions
+}
+
+// With returns the binary with opts as its Options.
+func (b Binary) With(opts pluginsdk.OpenOptions) Binary {
+	b.Options = opts
+	return b
+}
+
+// Allow returns a DialHandler that opens the connections permissions allow for a plugin running with config and refuses every other with an error naming the host and port, as a host that holds the plugin to its manifest does. Use it to check that a plugin's marmot-plugin.yaml covers what the plugin connects to:
+//
+//	manifest, _ := pluginsdk.ParseManifest(manifestYAML)
+//	bin := plugintest.Build(t, "..").With(pluginsdk.OpenOptions{DialHandler: plugintest.Allow(manifest.Permissions, config)})
+//
+// It checks names only. A real host also decides which addresses a name may resolve to, and confines the process; this handler does neither, so the plugin under test keeps the network access of the test itself.
+func Allow(permissions pluginsdk.Permissions, config pluginsdk.RawConfig) pluginsdk.DialHandler {
+	return func(ctx context.Context, host string, port int) (net.Conn, error) {
+		if !permissions.Allows(config, host, port) {
+			return nil, status.Errorf(codes.PermissionDenied, "connection to %s:%d is not allowed by the plugin's permissions; add it to permissions.network in marmot-plugin.yaml", host, port)
+		}
+		var dialer net.Dialer
+		return dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	}
 }
 
 // Build compiles the plugin main package in pkgDir into a temporary
@@ -154,5 +182,5 @@ func (b Binary) open() (*pluginsdk.PluginProcess, error) {
 	if err != nil {
 		return nil, err
 	}
-	return pluginsdk.Open(b.Path, sum, hclog.NewNullLogger())
+	return pluginsdk.OpenWithOptions(b.Path, sum, hclog.NewNullLogger(), b.Options)
 }

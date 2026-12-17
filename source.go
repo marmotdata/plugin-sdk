@@ -1,6 +1,9 @@
 package pluginsdk
 
-import "context"
+import (
+	"context"
+	"slices"
+)
 
 // Source is the interface a Marmot plugin implements. Validate checks a
 // raw config and returns it (or an error); Discover runs discovery with
@@ -109,6 +112,16 @@ type Meta struct {
 	SignIn []SignInMethod `json:"sign_in,omitempty"`
 	// Permissions is what the plugin declares it needs, set by Serve from ServeConfig.Manifest; nil for a plugin that declares nothing. Plugin authors never set it.
 	Permissions *Permissions `json:"permissions,omitempty"`
+	// HostCapabilities lists the optional host services this build of the plugin can use, such as HostCapabilityBrokeredNet. Serve sets it, so a host can tell before a call whether the plugin was built against an SDK that knows the service.
+	HostCapabilities []string `json:"host_capabilities,omitempty"`
+}
+
+// HostCapabilityBrokeredNet is the Meta.HostCapabilities entry of a plugin that can reach the network through the host; see Dialer.
+const HostCapabilityBrokeredNet = "brokered-net"
+
+// HasHostCapability reports whether the plugin can use the named host service.
+func (m *Meta) HasHostCapability(name string) bool {
+	return slices.Contains(m.HostCapabilities, name)
 }
 
 // IdentityScope says what makes one of a plugin's systems different from

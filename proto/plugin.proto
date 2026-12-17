@@ -145,3 +145,60 @@ message TriggerEventMessage {
   // JSON-encoded pluginsdk.TriggerEvent
   bytes event_json = 1;
 }
+
+// Host is served by the Marmot host to a plugin it runs without direct
+// network access, over the go-plugin broker. A plugin built before it, or
+// one the host runs with direct access, never calls it.
+service Host {
+  // Dial opens one TCP connection through the host. The plugin's first
+  // frame names the host and port and carries no data. The host answers
+  // with one empty frame once it has connected, or ends the stream with a
+  // status saying why it refused. After that, each side sends the bytes it
+  // writes as data frames; the plugin closing its side closes the
+  // connection, and the stream ends when the remote end does.
+  rpc Dial(stream NetFrame) returns (stream NetFrame);
+  // Resolve answers one DNS question for a plugin that cannot ask a
+  // resolver itself: the addresses of a name, its SRV records or its TXT
+  // records. The host decides which names it answers for and which
+  // addresses it gives out.
+  rpc Resolve(ResolveRequest) returns (ResolveResponse);
+}
+
+message ResolveRequest {
+  // "host" for addresses, "srv" or "txt".
+  string kind = 1;
+  // The name to look up. For "srv" with a service and protocol it is the
+  // domain, and the question is _service._protocol.name; with both empty
+  // it is looked up as written.
+  string name = 2;
+  // SRV only: the service and protocol, without their underscores.
+  string service = 3;
+  string protocol = 4;
+}
+
+message ResolveResponse {
+  // "host": the addresses of the name.
+  repeated string addresses = 1;
+  // "srv": the records, in the order to try them, and the canonical name.
+  repeated SRVRecord srv = 2;
+  string cname = 3;
+  // "txt": the records.
+  repeated string txt = 4;
+}
+
+message SRVRecord {
+  string target = 1;
+  uint32 port = 2;
+  uint32 priority = 3;
+  uint32 weight = 4;
+}
+
+message NetFrame {
+  // DNS name or address to connect to; first frame from the plugin only.
+  // The plugin sends the name it was given and never resolves it itself.
+  string host = 1;
+  // TCP port; first frame from the plugin only.
+  uint32 port = 2;
+  // Bytes written by the sender of the frame.
+  bytes data = 3;
+}

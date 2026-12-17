@@ -65,13 +65,24 @@ type sourcePlugin struct {
 	goplugin.NetRPCUnsupportedPlugin
 	meta   Meta
 	source Source
+	// dialHandler is set on the host side when the plugin runs without network access of its own.
+	dialHandler DialHandler
+	resolver    Resolver
 }
 
 func (p *sourcePlugin) GRPCServer(broker *goplugin.GRPCBroker, s *grpc.Server) error {
+	setBroker(broker)
 	proto.RegisterSourceServer(s, &grpcServer{meta: p.meta, source: p.source})
 	return nil
 }
 
 func (p *sourcePlugin) GRPCClient(ctx context.Context, broker *goplugin.GRPCBroker, c *grpc.ClientConn) (any, error) {
-	return &grpcClient{client: proto.NewSourceClient(c)}, nil
+	if p.dialHandler != nil {
+		go broker.AcceptAndServe(hostServiceID, func(opts []grpc.ServerOption) *grpc.Server {
+			server := grpc.NewServer(opts...)
+			proto.RegisterHostServer(server, &hostServer{dial: p.dialHandler, resolver: p.resolver})
+			return server
+		})
+	}
+	return &grpcClient{client: proto.NewSourceClient(c), brokered: p.dialHandler != nil}, nil
 }

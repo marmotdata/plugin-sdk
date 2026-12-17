@@ -111,6 +111,9 @@ func IdentityTokenFile(ctx context.Context) (string, bool) {
 // gets the next. Use it where a plugin presents the token itself, such as a
 // bearer token; the cloud helpers read the file on their own.
 func IdentityToken(ctx context.Context) (string, error) {
+	if Brokered() {
+		return "", fmt.Errorf("%w: Marmot's identity token is not given to this plugin", ErrAmbientCredentials)
+	}
 	path, ok := IdentityTokenFile(ctx)
 	if !ok {
 		return "", ErrNoIdentityToken

@@ -118,9 +118,22 @@ func bareGCPProvider(s string) string {
 // when set; the file is read at every exchange, so a long run follows
 // the host's refreshes. Otherwise a key (JSON content or file) is used
 // when given, and Application Default Credentials when not.
+//
+// In a plugin the host runs sandboxed (see Brokered) a key is required, as credentials_json or as a credentials_file in a directory the plugin may read; its token requests go through the host, and Application Default Credentials and federation fail with ErrAmbientCredentials.
 func (c *GCPCredentials) TokenSource(ctx context.Context, scopes ...string) (oauth2.TokenSource, error) {
 	if len(scopes) == 0 {
 		scopes = []string{gcpCloudPlatformScope}
+	}
+
+	if Brokered() {
+		switch {
+		case c.Federated():
+			return nil, ambientCredentials("workload_identity_provider signs in with Marmot's identity; set credentials_json or credentials_file")
+		case c.CredentialsJSON == "" && c.CredentialsFile == "":
+			return nil, ambientCredentials("Application Default Credentials are not available; set credentials_json or credentials_file")
+		}
+		// The token requests leave through the host like every other connection.
+		ctx = context.WithValue(ctx, oauth2.HTTPClient, HTTPClient(ctx))
 	}
 
 	if c.Federated() {
@@ -152,6 +165,9 @@ func (c *GCPCredentials) TokenSource(ctx context.Context, scopes ...string) (oau
 	if len(keyJSON) == 0 && c.CredentialsFile != "" {
 		data, err := os.ReadFile(c.CredentialsFile)
 		if err != nil {
+			if Brokered() {
+				return nil, fmt.Errorf("reading GCP credentials file: %w; a sandboxed plugin reads only the directories an administrator allowed for it, so allow the file's directory or set credentials_json", err)
+			}
 			return nil, fmt.Errorf("reading GCP credentials file: %w", err)
 		}
 		keyJSON = data
