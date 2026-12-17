@@ -4,6 +4,13 @@
   input: |
     Store the key somewhere secure, because Marmot cannot show it again. Use a well-known port.
   absent: Marmot.R-WRITE-22
+- name: pass page title
+  rule: ../styles/Marmot/R-WRITE-22.yml
+  format: json
+  view: Messages
+  input: |
+    {"title": "Asset rules - Marmot"}
+  absent: Marmot.R-WRITE-22
 - name: fail
   rule: ../styles/Marmot/R-WRITE-22.yml
   input: |

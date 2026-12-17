@@ -9,6 +9,13 @@
   input: |
     Ask your data once. Get the answer every Monday.
   contains: Marmot.R-WRITE-3
+- name: fail homepage headline in the UI catalog
+  rule: ../styles/Marmot/R-WRITE-3.yml
+  format: json
+  view: Messages
+  input: |
+    {"tasks_heading": "Ask your data once. Get the answer every Monday."}
+  contains: Marmot.R-WRITE-3
 - name: fail contrast pair
   rule: ../styles/Marmot/R-WRITE-3.yml
   input: |
