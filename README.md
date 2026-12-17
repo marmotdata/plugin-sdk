@@ -123,6 +123,68 @@ A database a cloud manages takes a short-lived password made from the cloud's cr
 
 To test a plugin that signs in with Marmot's identity, `plugintest.NewIssuer(t)` starts a fake issuer that publishes a discovery document and key set and mints tokens shaped as Marmot's. `issuer.Context(t, ctx, subject, audience)` gives a call context carrying a token, `issuer.Minter(subject)` is the minter to put on a context for a built binary, and `issuer.Verify(token, audience)` checks a token as a fake system would.
 
+## Permissions
+
+A plugin can declare what it needs in a `marmot-plugin.yaml` file beside its `main.go`. A host shows the declaration to the person who approves the plugin and holds the plugin to it. Plugins that declare nothing run as before.
+
+```yaml
+schema_version: 1
+name: warehouse
+display_name: Warehouse
+description: Catalogs warehouse databases, schemas and tables
+category: warehouse
+icon: warehouse
+marmot_version: ">=0.16.0"
+permissions:
+  network:
+    - host: "*.warehouse.example.com"
+      port: 443
+    - from_config: host
+      port_from_config: port
+      default_port: 5432
+  capabilities: [documentation, statistics, query]
+```
+
+Embed the file and pass it to `Serve`:
+
+```go
+//go:embed marmot-plugin.yaml
+var manifest []byte
+
+func main() {
+	pluginsdk.Serve(&pluginsdk.ServeConfig{
+		Meta:     pluginsdk.Meta{ConfigSpec: pluginsdk.GenerateConfigSpec(Config{})},
+		Source:   &Source{},
+		Manifest: manifest,
+	})
+}
+```
+
+`Serve` fills `Meta.ID`, `Name`, `Description`, `Category`, `Icon` and `MarmotVersion` from the manifest, so leave them out of `Meta`. A `Meta` value that differs from the manifest stops the plugin with an error.
+
+Each entry under `network` allows TCP connections to one endpoint:
+
+| Rule | Allows |
+|---|---|
+| `host` with `port` | One DNS name on one port. A leading `*.` label matches every name under it, and never the name itself |
+| `from_config` | The hosts held by that config setting: a host name or address, `host:port`, a URL, or several of those as a list or separated by commas. Name a nested setting by its path, such as `connection.host` |
+
+A `from_config` rule takes its port from `port`, then from the setting named by `port_from_config`, then from the port written in the host setting, then from `default_port`. `ParseManifest` is strict. It refuses unknown keys, a bare `*`, a wildcard over a public suffix such as `*.co.uk`, IP addresses, ranges and a `host` rule without a port.
+
+Assets and lineage need no declaration. Everything else a plugin does is a capability:
+
+| Capability | Declares that |
+|---|---|
+| `documentation`, `statistics`, `run_history`, `glossary`, `zone_bindings` | `Discover` returns that section of `DiscoveryResult` |
+| `data_preview` | the `Source` implements `DataFetcher` |
+| `query` | the `Source` implements `Querier` |
+| `tools` | the `Source` implements `Toolset` |
+| `triggers` | the `Source` implements `Watcher` |
+
+A plugin with a manifest must declare what it does. `Serve` refuses to start a `Source` that implements an interface the manifest leaves out, or that lacks one the manifest declares, and the error names the line to change. A `Discover` that returns an undeclared section fails the same way.
+
+Hosts compare declarations with `Permissions.Covers`, `Permissions.Diff` and `MetaGrowth`, which report what a new version asks for beyond an approved one: a new host, a wider wildcard, another port, a new capability, or a changed tool or trigger manifest. `Permissions.Allows` answers whether a connection is within the rules for a given config. `Permissions.AllowsName` answers the same for a name on any port, for DNS questions.
+
 ## Protocol
 
 The handshake pins `ProtocolVersion`, which is 1. Bump it on breaking changes to the wire protocol; hosts refuse plugins built against a different version. Adding an RPC is not breaking: old plugins answer it with `Unimplemented`. Regenerate the gRPC code after editing `proto/plugin.proto`:

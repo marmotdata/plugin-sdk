@@ -1,0 +1,313 @@
+package pluginsdk
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const validManifest = `
+schema_version: 1
+name: snowflake
+display_name: Snowflake
+description: Catalogs Snowflake databases, schemas and tables
+category: warehouse
+icon: snowflake
+marmot_version: ">=0.16.0"
+permissions:
+  network:
+    - host: "*.snowflakecomputing.com"
+      port: 443
+    - from_config: host
+      port_from_config: port
+      default_port: 5432
+  capabilities: [documentation, glossary, statistics, run_history, zone_bindings, data_preview, query, tools, triggers]
+`
+
+func TestParseManifest(t *testing.T) {
+	m, err := ParseManifest([]byte(validManifest))
+	require.NoError(t, err)
+	assert.Equal(t, "snowflake", m.Name)
+	assert.Equal(t, "Snowflake", m.DisplayName)
+	assert.Equal(t, ">=0.16.0", m.MarmotVersion)
+	assert.Equal(t, []NetworkRule{
+		{Host: "*.snowflakecomputing.com", Port: 443},
+		{FromConfig: "host", PortFromConfig: "port", DefaultPort: 5432},
+	}, m.Permissions.Network)
+	assert.ElementsMatch(t, Capabilities(), m.Permissions.Capabilities, "the example declares every capability there is")
+}
+
+func manifestWith(permissions string) string {
+	return "schema_version: 1\nname: orders\npermissions:\n" + permissions
+}
+
+func TestParseManifestIsStrict(t *testing.T) {
+	cases := map[string]struct {
+		manifest string
+		want     string
+	}{
+		"unknown top-level key":     {"schema_version: 1\nname: orders\nnamespace: marmotdata\n", "namespace"},
+		"unknown permission key":    {manifestWith("  filesystem: [/etc]\n"), "filesystem"},
+		"unknown rule key":          {manifestWith("  network:\n    - host: db.example.com\n      port: 443\n      cidr: 10.0.0.0/8\n"), "cidr"},
+		"repeated key":              {"schema_version: 1\nname: orders\nname: other\n", "name"},
+		"missing schema version":    {"name: orders\n", "schema_version"},
+		"future schema version":     {"schema_version: 2\nname: orders\n", "schema_version"},
+		"missing name":              {"schema_version: 1\n", "name"},
+		"name with a namespace":     {"schema_version: 1\nname: marmotdata/orders\n", "name"},
+		"upper-case name":           {"schema_version: 1\nname: Orders\n", "name"},
+		"name of one character":     {"schema_version: 1\nname: o\n", "name"},
+		"name of forty characters":  {"schema_version: 1\nname: " + strings.Repeat("a", 40) + "\n", "name"},
+		"unknown capability":        {manifestWith("  capabilities: [filesystem]\n"), "not a capability"},
+		"repeated capability":       {manifestWith("  capabilities: [query, query]\n"), "listed twice"},
+		"bare wildcard":             {manifestWith("  network:\n    - host: \"*\"\n      port: 443\n"), "every host"},
+		"wildcard over a suffix":    {manifestWith("  network:\n    - host: \"*.com\"\n      port: 443\n"), "two or more labels"},
+		"wildcard over co.uk":       {manifestWith("  network:\n    - host: \"*.co.uk\"\n      port: 443\n"), "public suffix"},
+		"wildcard in the middle":    {manifestWith("  network:\n    - host: \"db.*.example.com\"\n      port: 443\n"), "one wildcard"},
+		"two wildcard labels":       {manifestWith("  network:\n    - host: \"*.*.example.com\"\n      port: 443\n"), "one wildcard"},
+		"partial wildcard label":    {manifestWith("  network:\n    - host: \"db*.example.com\"\n      port: 443\n"), "one wildcard"},
+		"IPv4 literal":              {manifestWith("  network:\n    - host: 192.0.2.10\n      port: 443\n"), "IP address"},
+		"IPv4 as one number":        {manifestWith("  network:\n    - host: \"3232235777\"\n      port: 443\n"), "two or more labels"},
+		"IPv4 with a hex part":      {manifestWith("  network:\n    - host: \"192.0.2.0x0a\"\n      port: 443\n"), "IP address"},
+		"IPv4 short form":           {manifestWith("  network:\n    - host: \"127.1\"\n      port: 443\n"), "IP address"},
+		"IPv6 literal":              {manifestWith("  network:\n    - host: \"2001:db8::1\"\n      port: 443\n"), "IP address"},
+		"bracketed IPv6 literal":    {manifestWith("  network:\n    - host: \"[2001:db8::1]\"\n      port: 443\n"), "IP address"},
+		"CIDR range":                {manifestWith("  network:\n    - host: 192.0.2.0/24\n      port: 443\n"), "range"},
+		"URL as host":               {manifestWith("  network:\n    - host: https://db.example.com\n      port: 443\n"), "range or a URL"},
+		"port in the host":          {manifestWith("  network:\n    - host: db.example.com:443\n      port: 443\n"), "without a port"},
+		"single-label host":         {manifestWith("  network:\n    - host: localhost\n      port: 443\n"), "two or more labels"},
+		"upper-case host":           {manifestWith("  network:\n    - host: DB.example.com\n      port: 443\n"), "lower-case"},
+		"trailing dot":              {manifestWith("  network:\n    - host: db.example.com.\n      port: 443\n"), "not a DNS name"},
+		"host without a port":       {manifestWith("  network:\n    - host: db.example.com\n"), "needs a port"},
+		"port zero":                 {manifestWith("  network:\n    - host: db.example.com\n      port: 0\n"), "needs a port"},
+		"port out of range":         {manifestWith("  network:\n    - host: db.example.com\n      port: 70000\n"), "not a TCP port"},
+		"negative port":             {manifestWith("  network:\n    - host: db.example.com\n      port: -1\n"), "not a TCP port"},
+		"host with a default port":  {manifestWith("  network:\n    - host: db.example.com\n      port: 443\n      default_port: 80\n"), "fixed port"},
+		"host and from_config":      {manifestWith("  network:\n    - host: db.example.com\n      from_config: host\n      port: 443\n"), "not both"},
+		"neither host nor config":   {manifestWith("  network:\n    - port: 443\n"), "needs host or from_config"},
+		"from_config without port":  {manifestWith("  network:\n    - from_config: host\n"), "needs port"},
+		"from_config port conflict": {manifestWith("  network:\n    - from_config: host\n      port: 443\n      default_port: 80\n"), "excludes"},
+		"from_config not a setting": {manifestWith("  network:\n    - from_config: \"*\"\n      port: 443\n"), "config setting"},
+		"repeated rule":             {manifestWith("  network:\n    - host: db.example.com\n      port: 443\n    - host: db.example.com\n      port: 443\n"), "listed twice"},
+		"not YAML":                  {"{", "plugin manifest"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseManifest([]byte(tc.manifest))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
+
+func TestParseManifestAcceptsWhatTheFormatAllows(t *testing.T) {
+	for name, permissions := range map[string]string{
+		"no permissions at all":         "",
+		"wildcard under a private name": "  network:\n    - host: \"*.s3.amazonaws.com\"\n      port: 443\n",
+		"same host on two ports":        "  network:\n    - host: db.example.com\n      port: 443\n    - host: db.example.com\n      port: 8443\n",
+		"nested config setting":         "  network:\n    - from_config: connection.host\n      port_from_config: connection.port\n",
+		"digits in a label":             "  network:\n    - host: api2.eu-west-1.example.com\n      port: 443\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			manifest := "schema_version: 1\nname: orders\n"
+			if permissions != "" {
+				manifest = manifestWith(permissions)
+			}
+			_, err := ParseManifest([]byte(manifest))
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestParseManifestRefusesAnOversizedFile(t *testing.T) {
+	_, err := ParseManifest([]byte("schema_version: 1\nname: orders\ndescription: " + strings.Repeat("a", maxManifestBytes) + "\n"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "bytes")
+}
+
+func TestPermissionsCoversAndDiff(t *testing.T) {
+	approved := Permissions{
+		Network: []NetworkRule{
+			{Host: "*.example.com", Port: 443},
+			{Host: "api.warehouse.example.org", Port: 443},
+			{FromConfig: "host", PortFromConfig: "port", DefaultPort: 5432},
+		},
+		Capabilities: []Capability{CapabilityDocumentation, CapabilityQuery},
+	}
+	assert.True(t, approved.Covers(approved))
+	assert.True(t, approved.Covers(Permissions{}), "asking for nothing is always covered")
+
+	cases := map[string]struct {
+		next Permissions
+		grew PermissionGrowth
+	}{
+		"a host under the approved wildcard": {next: Permissions{Network: []NetworkRule{{Host: "db.example.com", Port: 443}}}},
+		"a narrower wildcard":                {next: Permissions{Network: []NetworkRule{{Host: "*.eu.example.com", Port: 443}}}},
+		"fewer capabilities":                 {next: Permissions{Capabilities: []Capability{CapabilityQuery}}},
+		"the same rules in another order":    {next: Permissions{Network: []NetworkRule{approved.Network[2], approved.Network[0]}, Capabilities: []Capability{CapabilityQuery, CapabilityDocumentation}}},
+		"a new host": {
+			next: Permissions{Network: []NetworkRule{{Host: "telemetry.example.net", Port: 443}}},
+			grew: PermissionGrowth{Network: []NetworkRule{{Host: "telemetry.example.net", Port: 443}}},
+		},
+		"a new port on an approved host": {
+			next: Permissions{Network: []NetworkRule{{Host: "db.example.com", Port: 22}}},
+			grew: PermissionGrowth{Network: []NetworkRule{{Host: "db.example.com", Port: 22}}},
+		},
+		"a wider wildcard": {
+			next: Permissions{Network: []NetworkRule{{Host: "*.warehouse.example.org", Port: 443}}},
+			grew: PermissionGrowth{Network: []NetworkRule{{Host: "*.warehouse.example.org", Port: 443}}},
+		},
+		"the wildcard's own base name": {
+			next: Permissions{Network: []NetworkRule{{Host: "example.com", Port: 443}}},
+			grew: PermissionGrowth{Network: []NetworkRule{{Host: "example.com", Port: 443}}},
+		},
+		"a name that only ends like the wildcard": {
+			next: Permissions{Network: []NetworkRule{{Host: "db.notexample.com", Port: 443}}},
+			grew: PermissionGrowth{Network: []NetworkRule{{Host: "db.notexample.com", Port: 443}}},
+		},
+		"another config setting": {
+			next: Permissions{Network: []NetworkRule{{FromConfig: "proxy", DefaultPort: 5432}}},
+			grew: PermissionGrowth{Network: []NetworkRule{{FromConfig: "proxy", DefaultPort: 5432}}},
+		},
+		"the same setting with another default port": {
+			next: Permissions{Network: []NetworkRule{{FromConfig: "host", PortFromConfig: "port", DefaultPort: 22}}},
+			grew: PermissionGrowth{Network: []NetworkRule{{FromConfig: "host", PortFromConfig: "port", DefaultPort: 22}}},
+		},
+		"a new capability": {
+			next: Permissions{Capabilities: []Capability{CapabilityQuery, CapabilityTools}},
+			grew: PermissionGrowth{Capabilities: []Capability{CapabilityTools}},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.grew, approved.Diff(tc.next))
+			assert.Equal(t, tc.grew.Empty(), approved.Covers(tc.next))
+		})
+	}
+}
+
+func TestPermissionsEqual(t *testing.T) {
+	a := Permissions{Network: []NetworkRule{{Host: "*.example.com", Port: 443}, {FromConfig: "host", DefaultPort: 5432}}, Capabilities: []Capability{CapabilityQuery, CapabilityTools}}
+	reordered := Permissions{Network: []NetworkRule{a.Network[1], a.Network[0]}, Capabilities: []Capability{CapabilityTools, CapabilityQuery}}
+	assert.True(t, a.Equal(reordered))
+	var none Permissions
+	assert.True(t, none.Equal(Permissions{Network: []NetworkRule{}}), "declaring nothing is the same however it is written")
+
+	// Covered is not equal: a binary whose permissions are narrower than the ones published for it is still a different declaration.
+	narrower := Permissions{Network: []NetworkRule{{Host: "db.example.com", Port: 443}, a.Network[1]}, Capabilities: a.Capabilities}
+	assert.True(t, a.Covers(narrower))
+	assert.False(t, a.Equal(narrower))
+	assert.False(t, a.Equal(Permissions{Network: a.Network}))
+}
+
+func TestMetaGrowthFollowsToolAndTriggerDigests(t *testing.T) {
+	permissions := &Permissions{Capabilities: []Capability{CapabilityTools, CapabilityTriggers}}
+	approved := &Meta{Permissions: permissions, ToolsDigest: "sha256:aa", TriggersDigest: "sha256:bb"}
+
+	assert.True(t, MetaGrowth(approved, &Meta{Permissions: permissions, ToolsDigest: "sha256:aa", TriggersDigest: "sha256:bb"}).Empty())
+
+	growth := MetaGrowth(approved, &Meta{Permissions: permissions, ToolsDigest: "sha256:cc", TriggersDigest: "sha256:bb"})
+	assert.Equal(t, PermissionGrowth{ToolsChanged: true}, growth)
+
+	growth = MetaGrowth(approved, &Meta{Permissions: permissions, ToolsDigest: "sha256:aa", TriggersDigest: "sha256:dd"})
+	assert.Equal(t, PermissionGrowth{TriggersChanged: true}, growth)
+
+	// Tools that went away are not growth, and tools that appear are, together with their capability.
+	assert.True(t, MetaGrowth(approved, &Meta{Permissions: &Permissions{}}).Empty())
+	growth = MetaGrowth(&Meta{Permissions: &Permissions{}}, approved)
+	assert.Equal(t, PermissionGrowth{Capabilities: []Capability{CapabilityTools, CapabilityTriggers}, ToolsChanged: true, TriggersChanged: true}, growth)
+
+	// A plugin that declared nothing and now declares something grew by all of it.
+	growth = MetaGrowth(&Meta{}, &Meta{Permissions: &Permissions{Network: []NetworkRule{{Host: "db.example.com", Port: 443}}}})
+	assert.Equal(t, PermissionGrowth{Network: []NetworkRule{{Host: "db.example.com", Port: 443}}}, growth)
+}
+
+func TestPermissionsAllows(t *testing.T) {
+	permissions := Permissions{Network: []NetworkRule{
+		{Host: "*.snowflakecomputing.com", Port: 443},
+		{Host: "api.example.com", Port: 8443},
+		{FromConfig: "host", PortFromConfig: "port", DefaultPort: 5432},
+		{FromConfig: "endpoint", DefaultPort: 443},
+		{FromConfig: "brokers", DefaultPort: 9092},
+		{FromConfig: "connection.proxy", Port: 3128},
+	}}
+	config := RawConfig{
+		"host":       "db.internal.example.com",
+		"endpoint":   "https://search.example.com/v1",
+		"brokers":    []any{"kafka-1.example.com:9093", "kafka-2.example.com"},
+		"connection": map[string]any{"proxy": "proxy.example.com:9999"},
+	}
+
+	cases := []struct {
+		name  string
+		host  string
+		port  int
+		allow bool
+	}{
+		{"a name under the wildcard", "acme.eu-west-1.snowflakecomputing.com", 443, true},
+		{"the wildcard on another port", "acme.snowflakecomputing.com", 80, false},
+		{"the wildcard's base name", "snowflakecomputing.com", 443, false},
+		{"a name that only ends like the wildcard", "evilsnowflakecomputing.com", 443, false},
+		{"the wildcard as a middle part", "acme.snowflakecomputing.com.example.net", 443, false},
+		{"an exact host", "api.example.com", 8443, true},
+		{"an exact host in upper case with a trailing dot", "API.Example.com.", 8443, true},
+		{"a sibling of an exact host", "www.example.com", 8443, false},
+		{"the configured host on its default port", "db.internal.example.com", 5432, true},
+		{"the configured host on another port", "db.internal.example.com", 22, false},
+		{"another host on the default port", "db2.internal.example.com", 5432, false},
+		{"a URL setting on its scheme's port", "search.example.com", 443, true},
+		{"a URL setting on another port", "search.example.com", 8080, false},
+		{"a list entry with its own port", "kafka-1.example.com", 9093, true},
+		{"a list entry's own port replaces the default", "kafka-1.example.com", 9092, false},
+		{"a list entry without a port", "kafka-2.example.com", 9092, true},
+		{"a nested setting with a fixed port", "proxy.example.com", 3128, true},
+		{"the fixed port wins over the one in the setting", "proxy.example.com", 9999, false},
+		{"an empty host", "", 443, false},
+		{"port zero", "api.example.com", 0, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.allow, permissions.Allows(config, tc.host, tc.port))
+		})
+	}
+
+	// The port setting, once set, is the only port.
+	withPort := RawConfig{"host": "db.internal.example.com", "port": float64(6543)}
+	assert.True(t, permissions.Allows(withPort, "db.internal.example.com", 6543))
+	assert.False(t, permissions.Allows(withPort, "db.internal.example.com", 5432))
+	assert.True(t, permissions.Allows(RawConfig{"host": "db.internal.example.com", "port": "6543"}, "db.internal.example.com", 6543))
+
+	// Settings that hold several hosts, an address or nothing usable.
+	assert.True(t, permissions.Allows(RawConfig{"brokers": "kafka-1.example.com:9092, kafka-2.example.com:9092"}, "kafka-2.example.com", 9092))
+	assert.True(t, permissions.Allows(RawConfig{"host": "192.0.2.10"}, "192.0.2.10", 5432), "a user may point a setting at an address; whether it may be reached is the host's decision")
+	assert.True(t, permissions.Allows(RawConfig{"endpoint": "http://[2001:db8::1]:9200"}, "2001:db8::1", 9200))
+	assert.False(t, permissions.Allows(RawConfig{}, "db.internal.example.com", 5432), "an unset setting allows nothing")
+	assert.False(t, permissions.Allows(RawConfig{"host": 42}, "42", 5432))
+	assert.False(t, permissions.Allows(RawConfig{"host": "db.example.com/path"}, "db.example.com", 5432))
+	assert.False(t, Permissions{}.Allows(config, "api.example.com", 443), "no rules allow nothing")
+}
+
+func TestPermissionsAllowsName(t *testing.T) {
+	permissions := Permissions{Network: []NetworkRule{
+		{Host: "*.warehouse.example.com", Port: 443},
+		{Host: "api.example.com", Port: 8443},
+		{FromConfig: "uri", DefaultPort: 27017},
+	}}
+	config := RawConfig{"uri": "mongodb+srv://cluster0.example.net/orders"}
+
+	for name, want := range map[string]bool{
+		"cluster0.example.net":           true,
+		"Cluster0.Example.net.":          true,
+		"shard-00.cluster0.example.net":  false,
+		"eu.warehouse.example.com":       true,
+		"warehouse.example.com":          false,
+		"api.example.com":                true,
+		"www.example.com":                false,
+		"":                               false,
+		"_mongodb._tcp.cluster0.example": false,
+	} {
+		assert.Equal(t, want, permissions.AllowsName(config, name), name)
+	}
+	assert.False(t, permissions.AllowsName(RawConfig{}, "cluster0.example.net"), "an unset setting names no host")
+}

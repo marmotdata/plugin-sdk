@@ -107,6 +107,8 @@ type Meta struct {
 	ConnectionTestTimeoutSeconds int `json:"connection_test_timeout_seconds,omitempty"`
 	// SignIn lists the ways to sign in, for a plugin with more than one, so the host asks only for the settings of the one chosen. Empty shows every setting.
 	SignIn []SignInMethod `json:"sign_in,omitempty"`
+	// Permissions is what the plugin declares it needs, set by Serve from ServeConfig.Manifest; nil for a plugin that declares nothing. Plugin authors never set it.
+	Permissions *Permissions `json:"permissions,omitempty"`
 }
 
 // IdentityScope says what makes one of a plugin's systems different from

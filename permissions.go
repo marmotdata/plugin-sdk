@@ -1,0 +1,528 @@
+package pluginsdk
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"golang.org/x/net/publicsuffix"
+	"sigs.k8s.io/yaml"
+)
+
+// ManifestSchemaVersion is the schema_version a plugin manifest must carry.
+const ManifestSchemaVersion = 1
+
+// Capability names something a plugin does beyond returning assets and lineage. A plugin that declares permissions lists every capability it uses, and Serve refuses to start one whose Source does more or less than it declares.
+type Capability string
+
+const (
+	// CapabilityDocumentation lets Discover return documentation for the assets it discovers.
+	CapabilityDocumentation Capability = "documentation"
+	// CapabilityStatistics lets Discover return statistics for the assets it discovers.
+	CapabilityStatistics Capability = "statistics"
+	// CapabilityRunHistory lets Discover return run history for the assets it discovers.
+	CapabilityRunHistory Capability = "run_history"
+	// CapabilityGlossary lets Discover return glossary terms.
+	CapabilityGlossary Capability = "glossary"
+	// CapabilityZoneBindings lets Discover say which zone the hosts it connected to belong to.
+	CapabilityZoneBindings Capability = "zone_bindings"
+	// CapabilityDataPreview is a Source that implements DataFetcher.
+	CapabilityDataPreview Capability = "data_preview"
+	// CapabilityQuery is a Source that implements Querier.
+	CapabilityQuery Capability = "query"
+	// CapabilityTools is a Source that implements Toolset.
+	CapabilityTools Capability = "tools"
+	// CapabilityTriggers is a Source that implements Watcher.
+	CapabilityTriggers Capability = "triggers"
+)
+
+// Capabilities lists every capability a manifest may declare, in the order hosts show them.
+func Capabilities() []Capability {
+	return []Capability{CapabilityDocumentation, CapabilityStatistics, CapabilityRunHistory, CapabilityGlossary, CapabilityZoneBindings, CapabilityDataPreview, CapabilityQuery, CapabilityTools, CapabilityTriggers}
+}
+
+// Permissions is what a plugin declares it needs: the network endpoints it connects to and the capabilities it uses. A host shows them to the person approving the plugin and holds the plugin to them.
+type Permissions struct {
+	Network      []NetworkRule `json:"network,omitempty"`
+	Capabilities []Capability  `json:"capabilities,omitempty"`
+}
+
+// NetworkRule allows TCP connections to one endpoint. It names the host either directly in Host, which may start with one "*." wildcard label, or through FromConfig, the config setting that holds it. A Host rule carries a fixed Port. A FromConfig rule takes its port from Port, from the setting named by PortFromConfig, from the port written in the host setting itself or, last, from DefaultPort.
+type NetworkRule struct {
+	Host           string `json:"host,omitempty"`
+	Port           int    `json:"port,omitempty"`
+	FromConfig     string `json:"from_config,omitempty"`
+	PortFromConfig string `json:"port_from_config,omitempty"`
+	DefaultPort    int    `json:"default_port,omitempty"`
+}
+
+// Manifest is the parsed form of a plugin's marmot-plugin.yaml. The plugin embeds the file and passes it to Serve in ServeConfig.Manifest.
+type Manifest struct {
+	SchemaVersion int         `json:"schema_version"`
+	Name          string      `json:"name"`
+	DisplayName   string      `json:"display_name,omitempty"`
+	Description   string      `json:"description,omitempty"`
+	Category      string      `json:"category,omitempty"`
+	Icon          string      `json:"icon,omitempty"`
+	MarmotVersion string      `json:"marmot_version,omitempty"`
+	Permissions   Permissions `json:"permissions"`
+}
+
+var (
+	manifestNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,38}$`)
+	configKeyPattern    = regexp.MustCompile(`^[a-z0-9_]+(\.[a-z0-9_]+)*$`)
+	hostLabelPattern    = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	allDigitsPattern    = regexp.MustCompile(`^[0-9]+$`)
+)
+
+// maxManifestBytes caps a manifest, which travels in an image annotation as well as in the binary.
+const maxManifestBytes = 64 << 10
+
+// maxNetworkRules caps the network rules of one manifest, so the list stays something a person can review.
+const maxNetworkRules = 64
+
+// ParseManifest parses and validates a marmot-plugin.yaml. It is strict: an unknown or repeated key, an unknown capability or a network rule that is wider than the format allows is an error, never ignored.
+func ParseManifest(data []byte) (*Manifest, error) {
+	if len(data) > maxManifestBytes {
+		return nil, fmt.Errorf("plugin manifest: %d bytes is above the %d allowed", len(data), maxManifestBytes)
+	}
+	var m Manifest
+	if err := yaml.UnmarshalStrict(data, &m); err != nil {
+		return nil, fmt.Errorf("plugin manifest: %w", err)
+	}
+	if m.SchemaVersion != ManifestSchemaVersion {
+		return nil, fmt.Errorf("plugin manifest: schema_version must be %d, got %d", ManifestSchemaVersion, m.SchemaVersion)
+	}
+	if !manifestNamePattern.MatchString(m.Name) {
+		return nil, fmt.Errorf("plugin manifest: name %q must be 2 to 39 lower-case letters, digits or hyphens and start with a letter or digit", m.Name)
+	}
+	if err := m.Permissions.Validate(); err != nil {
+		return nil, fmt.Errorf("plugin manifest: %w", err)
+	}
+	return &m, nil
+}
+
+// Validate checks the permissions against the manifest format: every network rule is well formed and no wider than allowed, and every capability is known and listed once.
+func (p Permissions) Validate() error {
+	if len(p.Network) > maxNetworkRules {
+		return fmt.Errorf("permissions.network: %d rules is above the %d allowed", len(p.Network), maxNetworkRules)
+	}
+	for i, rule := range p.Network {
+		if err := rule.Validate(); err != nil {
+			return fmt.Errorf("permissions.network[%d]: %w", i, err)
+		}
+		if slices.Contains(p.Network[:i], rule) {
+			return fmt.Errorf("permissions.network[%d]: %s is listed twice", i, rule)
+		}
+	}
+	known := Capabilities()
+	for i, capability := range p.Capabilities {
+		if !slices.Contains(known, capability) {
+			return fmt.Errorf("permissions.capabilities[%d]: %q is not a capability; the capabilities are %s", i, capability, joinCapabilities(known))
+		}
+		if slices.Contains(p.Capabilities[:i], capability) {
+			return fmt.Errorf("permissions.capabilities[%d]: %q is listed twice", i, capability)
+		}
+	}
+	return nil
+}
+
+func joinCapabilities(capabilities []Capability) string {
+	names := make([]string, len(capabilities))
+	for i, c := range capabilities {
+		names[i] = string(c)
+	}
+	return strings.Join(names, ", ")
+}
+
+// Validate checks one network rule.
+func (r NetworkRule) Validate() error {
+	for name, port := range map[string]int{"port": r.Port, "default_port": r.DefaultPort} {
+		if port < 0 || port > 65535 {
+			return fmt.Errorf("%s %d is not a TCP port", name, port)
+		}
+	}
+	switch {
+	case r.Host != "" && r.FromConfig != "":
+		return errors.New("set host or from_config, not both")
+	case r.Host != "":
+		if r.PortFromConfig != "" || r.DefaultPort != 0 {
+			return errors.New("a host rule takes a fixed port; port_from_config and default_port belong to a from_config rule")
+		}
+		if r.Port == 0 {
+			return fmt.Errorf("host %q needs a port", r.Host)
+		}
+		return validateRuleHost(r.Host)
+	case r.FromConfig != "":
+		if !configKeyPattern.MatchString(r.FromConfig) {
+			return fmt.Errorf("from_config %q must name a config setting, such as host or connection.host", r.FromConfig)
+		}
+		if r.PortFromConfig != "" && !configKeyPattern.MatchString(r.PortFromConfig) {
+			return fmt.Errorf("port_from_config %q must name a config setting, such as port", r.PortFromConfig)
+		}
+		if r.Port != 0 && (r.PortFromConfig != "" || r.DefaultPort != 0) {
+			return errors.New("a fixed port excludes port_from_config and default_port")
+		}
+		if r.Port == 0 && r.PortFromConfig == "" && r.DefaultPort == 0 {
+			return fmt.Errorf("from_config %q needs port, port_from_config or default_port", r.FromConfig)
+		}
+		return nil
+	default:
+		return errors.New("a network rule needs host or from_config")
+	}
+}
+
+// validateRuleHost accepts a lower-case DNS name of two or more labels, optionally behind one leading "*." label. Everything that could widen the rule beyond a name is refused: a bare wildcard, a wildcard over a whole public suffix such as "*.com", an IP address in any spelling, a CIDR range and a port.
+func validateRuleHost(host string) error {
+	if host == "*" {
+		return errors.New(`host "*" would allow every host; name the hosts the plugin connects to`)
+	}
+	name := host
+	wildcard := strings.HasPrefix(host, "*.")
+	if wildcard {
+		name = host[2:]
+	}
+	if strings.Contains(name, "*") {
+		return fmt.Errorf("host %q may carry one wildcard, as its first label", host)
+	}
+	if strings.Contains(name, "/") {
+		return fmt.Errorf("host %q is a range or a URL; a rule names one DNS name", host)
+	}
+	if net.ParseIP(strings.Trim(name, "[]")) != nil || strings.Contains(name, ":") {
+		return fmt.Errorf("host %q must be a DNS name without a port, not an IP address; a host the user chooses comes through from_config", host)
+	}
+	if len(name) > 253 || name != strings.ToLower(name) {
+		return fmt.Errorf("host %q must be a lower-case DNS name", host)
+	}
+	labels := strings.Split(name, ".")
+	if len(labels) < 2 {
+		return fmt.Errorf("host %q must be a full DNS name of two or more labels", host)
+	}
+	for _, label := range labels {
+		if !hostLabelPattern.MatchString(label) {
+			return fmt.Errorf("host %q is not a DNS name", host)
+		}
+	}
+	// A numeric last label is how every spelling of an IPv4 address ends, and no top-level domain is numeric.
+	if last := labels[len(labels)-1]; allDigitsPattern.MatchString(last) || strings.HasPrefix(last, "0x") {
+		return fmt.Errorf("host %q must be a DNS name, not an IP address", host)
+	}
+	if wildcard {
+		if suffix, icann := publicsuffix.PublicSuffix(name); icann && suffix == name {
+			return fmt.Errorf("host %q would allow every name under the public suffix %q", host, name)
+		}
+	}
+	return nil
+}
+
+// String renders the rule as it is written in a manifest, on one line.
+func (r NetworkRule) String() string {
+	if r.Host != "" {
+		return fmt.Sprintf("host: %s, port: %d", r.Host, r.Port)
+	}
+	parts := []string{"from_config: " + r.FromConfig}
+	if r.Port != 0 {
+		parts = append(parts, fmt.Sprintf("port: %d", r.Port))
+	}
+	if r.PortFromConfig != "" {
+		parts = append(parts, "port_from_config: "+r.PortFromConfig)
+	}
+	if r.DefaultPort != 0 {
+		parts = append(parts, fmt.Sprintf("default_port: %d", r.DefaultPort))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// covers reports whether every connection other allows is also allowed by r. A from_config rule is only covered by the same rule, because what it allows depends on a config the comparison does not see.
+func (r NetworkRule) covers(other NetworkRule) bool {
+	if r.FromConfig != "" || other.FromConfig != "" {
+		return r == other
+	}
+	if r.Port != other.Port {
+		return false
+	}
+	if r.Host == other.Host {
+		return true
+	}
+	if !strings.HasPrefix(r.Host, "*.") {
+		return false
+	}
+	// "*.example.com" covers "db.example.com" and the narrower "*.eu.example.com", and never "example.com" itself.
+	return strings.HasSuffix(strings.TrimPrefix(other.Host, "*"), r.Host[1:])
+}
+
+// HasCapability reports whether the permissions declare capability.
+func (p Permissions) HasCapability(capability Capability) bool {
+	return slices.Contains(p.Capabilities, capability)
+}
+
+// Covers reports whether p allows everything other does: each of other's network rules is covered by one of p's, and each of its capabilities is declared by p. A host uses it to tell whether a new version of a plugin stays within what was approved.
+func (p Permissions) Covers(other Permissions) bool {
+	return p.Diff(other).Empty()
+}
+
+// Equal reports whether p and other declare the same rules and capabilities, in any order.
+func (p Permissions) Equal(other Permissions) bool {
+	if len(p.Network) != len(other.Network) || len(p.Capabilities) != len(other.Capabilities) {
+		return false
+	}
+	for _, rule := range other.Network {
+		if !slices.Contains(p.Network, rule) {
+			return false
+		}
+	}
+	for _, capability := range other.Capabilities {
+		if !slices.Contains(p.Capabilities, capability) {
+			return false
+		}
+	}
+	return true
+}
+
+// PermissionGrowth is what a new version of a plugin asks for beyond what was approved. Hosts show it to the person approving the update and nothing else, so an update that asks for nothing new needs no second look.
+type PermissionGrowth struct {
+	// Network holds the new version's rules that no approved rule covers: a new host, a wider wildcard or another port.
+	Network []NetworkRule `json:"network,omitempty"`
+	// Capabilities holds the capabilities the new version adds.
+	Capabilities []Capability `json:"capabilities,omitempty"`
+	// ToolsChanged is set when the new version has tools and its tool manifest differs from the approved one.
+	ToolsChanged bool `json:"tools_changed,omitempty"`
+	// TriggersChanged is set when the new version has triggers and its trigger manifest differs from the approved one.
+	TriggersChanged bool `json:"triggers_changed,omitempty"`
+}
+
+// Empty reports whether nothing grew.
+func (g PermissionGrowth) Empty() bool {
+	return len(g.Network) == 0 && len(g.Capabilities) == 0 && !g.ToolsChanged && !g.TriggersChanged
+}
+
+// Diff returns what next allows that p does not. Rules and capabilities that next drops are not growth.
+func (p Permissions) Diff(next Permissions) PermissionGrowth {
+	var growth PermissionGrowth
+	for _, rule := range next.Network {
+		if !slices.ContainsFunc(p.Network, func(approved NetworkRule) bool { return approved.covers(rule) }) {
+			growth.Network = append(growth.Network, rule)
+		}
+	}
+	for _, capability := range next.Capabilities {
+		if !p.HasCapability(capability) {
+			growth.Capabilities = append(growth.Capabilities, capability)
+		}
+	}
+	return growth
+}
+
+// MetaGrowth returns what the plugin described by next asks for beyond the one described by approved: its permissions, and its tool and trigger manifests by their digests. A plugin that declares no permissions counts as declaring none, so a next that drops its declaration never reads as growth of the network or capabilities it no longer names; hosts that require a declaration check Meta.Permissions for nil themselves.
+func MetaGrowth(approved, next *Meta) PermissionGrowth {
+	var was, now Permissions
+	if approved.Permissions != nil {
+		was = *approved.Permissions
+	}
+	if next.Permissions != nil {
+		now = *next.Permissions
+	}
+	growth := was.Diff(now)
+	growth.ToolsChanged = next.ToolsDigest != "" && next.ToolsDigest != approved.ToolsDigest
+	growth.TriggersChanged = next.TriggersDigest != "" && next.TriggersDigest != approved.TriggersDigest
+	return growth
+}
+
+// Allows reports whether the permissions allow a TCP connection to host and port for a plugin running with config, the validated config of the call. Host rules match by name, a "*." rule matching any name under it. A from_config rule matches the hosts its setting holds: a host name or address, "host:port", a URL, several of those separated by commas, or a list of them.
+func (p Permissions) Allows(config RawConfig, host string, port int) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if host == "" || port < 1 || port > 65535 {
+		return false
+	}
+	for _, rule := range p.Network {
+		if rule.allows(config, host, port) {
+			return true
+		}
+	}
+	return false
+}
+
+// AllowsName reports whether the permissions allow a connection to host on some port for a plugin running with config. A host uses it to decide whether to answer a DNS question about the name; the port is checked when the plugin connects.
+func (p Permissions) AllowsName(config RawConfig, host string) bool {
+	host = normalizeHost(host)
+	if host == "" {
+		return false
+	}
+	for _, rule := range p.Network {
+		if rule.Host != "" {
+			if rule.allows(config, host, rule.Port) {
+				return true
+			}
+			continue
+		}
+		for _, endpoint := range configEndpoints(config, rule.FromConfig) {
+			if endpoint.host == host {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (r NetworkRule) allows(config RawConfig, host string, port int) bool {
+	if r.Host != "" {
+		if port != r.Port {
+			return false
+		}
+		if strings.HasPrefix(r.Host, "*.") {
+			return strings.HasSuffix(host, r.Host[1:]) && len(host) > len(r.Host)-1
+		}
+		return host == r.Host
+	}
+	configured, _ := configInt(config, r.PortFromConfig)
+	for _, endpoint := range configEndpoints(config, r.FromConfig) {
+		if endpoint.host != host {
+			continue
+		}
+		want := r.DefaultPort
+		switch {
+		case r.Port != 0:
+			want = r.Port
+		case configured != 0:
+			want = configured
+		case endpoint.port != 0:
+			want = endpoint.port
+		}
+		if want == port {
+			return true
+		}
+	}
+	return false
+}
+
+type configEndpoint struct {
+	host string
+	port int
+}
+
+// configValue reads a setting by its dotted path.
+func configValue(config RawConfig, key string) (any, bool) {
+	if key == "" {
+		return nil, false
+	}
+	var current any = map[string]any(config)
+	for _, part := range strings.Split(key, ".") {
+		var object map[string]any
+		switch typed := current.(type) {
+		case map[string]any:
+			object = typed
+		case RawConfig:
+			object = typed
+		default:
+			return nil, false
+		}
+		next, ok := object[part]
+		if !ok {
+			return nil, false
+		}
+		current = next
+	}
+	return current, true
+}
+
+func configInt(config RawConfig, key string) (int, bool) {
+	value, ok := configValue(config, key)
+	if !ok {
+		return 0, false
+	}
+	var port int
+	switch typed := value.(type) {
+	case int:
+		port = typed
+	case int64:
+		port = int(typed)
+	case float64:
+		if typed != float64(int(typed)) {
+			return 0, false
+		}
+		port = int(typed)
+	case string:
+		parsed, err := strconv.Atoi(strings.TrimSpace(typed))
+		if err != nil {
+			return 0, false
+		}
+		port = parsed
+	default:
+		return 0, false
+	}
+	if port < 1 || port > 65535 {
+		return 0, false
+	}
+	return port, true
+}
+
+// configEndpoints reads the hosts a setting holds, each with the port written next to it, if any.
+func configEndpoints(config RawConfig, key string) []configEndpoint {
+	value, ok := configValue(config, key)
+	if !ok {
+		return nil
+	}
+	var raw []string
+	switch typed := value.(type) {
+	case string:
+		raw = strings.Split(typed, ",")
+	case []string:
+		raw = typed
+	case []any:
+		for _, item := range typed {
+			if s, isString := item.(string); isString {
+				raw = append(raw, s)
+			}
+		}
+	}
+	var endpoints []configEndpoint
+	for _, item := range raw {
+		if endpoint, ok := parseEndpoint(strings.TrimSpace(item)); ok {
+			endpoints = append(endpoints, endpoint)
+		}
+	}
+	return endpoints
+}
+
+// defaultSchemePorts are the ports of the URL schemes whose port is commonly left out.
+var defaultSchemePorts = map[string]int{"https": 443, "http": 80, "wss": 443, "ws": 80}
+
+func parseEndpoint(value string) (configEndpoint, bool) {
+	if value == "" {
+		return configEndpoint{}, false
+	}
+	if strings.Contains(value, "://") {
+		u, err := url.Parse(value)
+		if err != nil || u.Hostname() == "" {
+			return configEndpoint{}, false
+		}
+		endpoint := configEndpoint{host: normalizeHost(u.Hostname()), port: defaultSchemePorts[strings.ToLower(u.Scheme)]}
+		if u.Port() != "" {
+			port, err := strconv.Atoi(u.Port())
+			if err != nil || port < 1 || port > 65535 {
+				return configEndpoint{}, false
+			}
+			endpoint.port = port
+		}
+		return endpoint, true
+	}
+	if strings.ContainsAny(value, "/@?# ") {
+		return configEndpoint{}, false
+	}
+	if host, portText, err := net.SplitHostPort(value); err == nil {
+		port, err := strconv.Atoi(portText)
+		if err != nil || port < 1 || port > 65535 || host == "" {
+			return configEndpoint{}, false
+		}
+		return configEndpoint{host: normalizeHost(host), port: port}, true
+	}
+	return configEndpoint{host: normalizeHost(strings.Trim(value, "[]"))}, true
+}
+
+func normalizeHost(host string) string {
+	return strings.ToLower(strings.TrimSuffix(host, "."))
+}

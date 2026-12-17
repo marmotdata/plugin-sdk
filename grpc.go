@@ -132,6 +132,9 @@ func (s *grpcServer) Discover(ctx context.Context, req *proto.DiscoverRequest) (
 	if err != nil {
 		return nil, err
 	}
+	if err := checkDeclaredSections(s.meta.Permissions, result); err != nil {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
 
 	data, err := json.Marshal(result)
 	if err != nil {
