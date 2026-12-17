@@ -121,7 +121,7 @@ A system that takes the token itself gets it through one of these, each sending 
 
 A database a cloud manages takes a short-lived password made from the cloud's credentials. Keep `AWSDatabaseIdentity`, `GCPDatabaseIdentity` and `AzureDatabaseIdentity` in `aws`, `gcp` and `azure` settings, declare `AWSDatabaseSignIn()`, `GCPDatabaseSignIn()` and `AzureDatabaseSignIn()` (each takes the engine's own trust steps, such as creating the database user), call `FederateDatabase` in `Validate`, and ask `DatabasePassword` for the password each time a connection opens: an RDS IAM authentication token, a Cloud SQL sign-in token of a service account, or an Entra ID token for `AzureOSSRDBMSScope` or `AzureSQLScope`.
 
-To test a plugin that signs in with Marmot's identity, `plugintest.NewIssuer(t)` starts a fake issuer that publishes a discovery document and key set and mints tokens shaped as Marmot's. `issuer.Context(t, ctx, subject, audience)` gives a call context carrying a token, `issuer.Minter(subject)` is the minter to put on a context for a built binary, and `issuer.Verify(token, audience)` checks a token as a fake system would.
+To test a plugin that signs in with Marmot's identity, `plugintest.NewIssuer(t)` starts a fake issuer that publishes a discovery document and key set and mints tokens shaped as Marmot's. `issuer.Context(t, ctx, subject, audience)` gives a call context carrying a token, `issuer.Minter(subject)` is the minter to put on a context for a built binary, `issuer.Handler(subject, audience)` is the `IdentityHandler` for a binary opened in brokered mode, and `issuer.Verify(token, audience)` checks a token as a fake system would.
 
 ## Permissions
 
@@ -194,10 +194,34 @@ Assets and lineage need no declaration. Everything else a plugin does is a capab
 | `query` | the `Source` implements `Querier` |
 | `tools` | the `Source` implements `Toolset` |
 | `triggers` | the `Source` implements `Watcher` |
+| `workload_identity` | the plugin signs in with Marmot's identity when the host runs it without network access of its own |
+
+Each entry under `sign_in` asks the host to run a sign-in for the plugin, so the plugin holds a short-lived token and never the secret behind it:
+
+| Type | The host |
+|---|---|
+| `oauth2` | Runs an OAuth authorization code flow with PKCE against `authorize_url` and `token_url`, asking for `scopes`, and writes a fresh access token into the setting named by `token_field` before each call. It keeps the client secret and the refresh token |
+| `github` | Writes a short-lived GitHub token for the repositories chosen for the pipeline into the config before each call |
+| `aws` | Lets the AWS credential helper reach the Security Token Service, where roles are assumed, without a network rule for each region |
+
+```yaml
+permissions:
+  network:
+    - host: auth.example.com
+      port: 443
+  sign_in:
+    - type: oauth2
+      authorize_url: https://auth.example.com/oauth/authorize
+      token_url: https://auth.example.com/oauth/token
+      scopes: [catalog.read]
+      token_field: access_token
+```
+
+Both OAuth URLs must be `https` and at a host a `host` rule under `network` names, so the person approving the plugin sees where the sign-in goes. A `github` or `aws` entry takes no other keys.
 
 A plugin with a manifest must declare what it does. `Serve` refuses to start a `Source` that implements an interface the manifest leaves out, or that lacks one the manifest declares, and the error names the line to change. A `Discover` that returns an undeclared section fails the same way.
 
-Hosts compare declarations with `Permissions.Covers`, `Permissions.Diff` and `MetaGrowth`, which report what a new version asks for beyond an approved one: a new host, a wider wildcard, another port, a new file rule, `read` turned into `read_write`, a new capability, or a changed tool or trigger manifest. `Permissions.Allows` answers whether a connection is within the rules for a given config. `Permissions.AllowsName` answers the same for a name on any port, for DNS questions. `Permissions.AllowsUnix` answers it for a Unix socket.
+Hosts compare declarations with `Permissions.Covers`, `Permissions.Diff` and `MetaGrowth`, which report what a new version asks for beyond an approved one: a new host, a wider wildcard, another port, a new file rule, `read` turned into `read_write`, a new capability, a new sign-in or one with other endpoints or another scope, or a changed tool or trigger manifest. `Permissions.Allows` answers whether a connection is within the rules for a given config. `Permissions.AllowsName` answers the same for a name on any port, for DNS questions. `Permissions.AllowsUnix` answers it for a Unix socket.
 
 ## Network access
 
@@ -231,16 +255,20 @@ The host answers only for names the plugin's permissions cover, and a lookup it 
 
 A plugin run this way may see none of the server's files or environment. The SDK therefore builds the time zone database and a set of root certificates into every plugin binary. We recommend building the binary with `CGO_ENABLED=0`, so that it does not depend on the libraries of the machine it runs on.
 
-Such a plugin also gets credentials only from its own configuration, and the credential helpers fail with `ErrAmbientCredentials` for anything else:
+Such a plugin also gets no credentials from the machine it runs on, and the credential helpers fail with `ErrAmbientCredentials` for those:
 
 | Helper | Accepted | Refused |
 |---|---|---|
-| `AWSConfig.NewAWSConfig` | `id` and `secret`, with or without `then_assume` | the default chain, `use_default`, `profile`, the instance metadata service, `role_arn` |
-| `GCPCredentials.TokenSource` | `credentials_json`, or a `credentials_file` in a directory the plugin may read | Application Default Credentials, `workload_identity_provider` |
-| `AzureCredentials.Credential` | nothing: use the connection string or key settings of the plugin | `use_default`, `tenant_id` with `client_id` |
-| `IdentityToken` and the `Identity...` helpers | nothing | Marmot's identity token |
+| `AWSConfig.NewAWSConfig` | `id` and `secret`; `role_arn` with Marmot's identity; a `profile` from the files in `SharedConfigFiles` and `SharedCredentialsFiles`; each with or without `then_assume` | the default chain, `use_default`, a `profile` from the home directory, the instance metadata service |
+| `GCPCredentials.TokenSource` | `credentials_json`, or a `credentials_file` in a directory the plugin may read; `workload_identity_provider` with Marmot's identity | Application Default Credentials |
+| `AzureCredentials.Credential` | `tenant_id` with `client_id`, with Marmot's identity | `use_default` |
+| `IdentityToken` and the `Identity...` helpers | Marmot's identity token | a call whose config does not sign in with it |
 
-The accepted AWS and Google Cloud paths send their requests through the host like every other connection.
+The accepted paths send their requests through the host like every other connection.
+
+Signing in with Marmot's identity works the same in such a plugin as outside one, with two conditions. The manifest declares the `workload_identity` capability, and its network rules cover the server the token goes to: the system itself, or the cloud's token service. The host mints the token for the pipeline and only for the audience it derives from the config, so a plugin cannot get a token for another system. A plugin that assumes AWS roles declares the `aws` sign-in, which covers the Security Token Service.
+
+A plugin that offers AWS profiles takes the path of the AWS config or credentials file in a setting of its own, declares that setting under `files`, and copies it into `SharedConfigFiles` or `SharedCredentialsFiles` before it calls `NewAWSConfig`. Outside a sandbox those two fields are ignored.
 
 To test a plugin against its own manifest, open it with a handler that allows only what the manifest declares:
 
@@ -264,13 +292,16 @@ result, err := bin.Discover(ctx, config)
 | `Cmd` | Launches the plugin through the host's own launcher. The host checks the binary itself and hands the launcher what it checked, because nothing is hashed for a custom command |
 | `Env` | The whole environment of the process, in place of the host's environment without its `MARMOT_` variables |
 | `ExtraFiles` | File descriptors passed to the process |
-| `DialHandler` | Runs the plugin in brokered mode: the handler opens every connection the plugin asks for, and the plugin is never given Marmot's identity |
+| `DialHandler` | Runs the plugin in brokered mode: the handler opens every connection the plugin asks for, and the plugin is never sent an identity token file |
+| `IdentityHandler` | Answers the plugin's requests for Marmot's identity token; without it a config that signs in with Marmot's identity is refused before the plugin runs |
 | `UnixDialHandler` | Opens the Unix sockets the plugin dials; without it those dials are refused |
 | `Resolver` | Answers the plugin's `LookupSRV`, `LookupTXT` and `LookupHost` calls; without it they fail in a brokered plugin |
 | `MaxResultBytes` | Caps any one message from the plugin; a larger one fails the call with `ResourceExhausted` |
 | `CallTimeout` | Bounds every call except `WatchTrigger` |
 
 `DialHandler` receives the host name as the plugin wrote it, so the handler decides which names, ports and resolved addresses are allowed. Setting it confines nothing: keeping the process off the network is the job of the launcher in `Cmd`. Check `Meta.HasHostCapability(HostCapabilityBrokeredNet)` before running a plugin this way, since a plugin built against an older SDK does not use the handler.
+
+`IdentityHandler` receives the audience the plugin asked for, which is not to be trusted. Mint only for the audience `DeriveAudience` gives for the config of the call, only when the plugin's permissions declare `workload_identity` and cover that server, and refuse every other request. `Meta.HasHostCapability(HostCapabilityIdentity)` says whether the plugin's SDK asks at all.
 
 ## Protocol
 

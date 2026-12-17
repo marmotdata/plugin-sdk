@@ -92,13 +92,10 @@ func (c *AzureCredentials) Federate(raw RawConfig) error {
 // in IdentityTokenFile as a client assertion; Entra's SDK reads the
 // file again at every token request, so a long run follows the host's
 // refreshes. Neither method contacts Azure until the first token request.
-// In a plugin the host runs sandboxed (see Brokered) both methods fail with ErrAmbientCredentials: one uses Marmot's identity and the other the server's own credential, so such a plugin signs in with the connection string or key its own settings carry.
+// In a plugin the host runs sandboxed (see Brokered) the server's own credential (use_default) fails with ErrAmbientCredentials. Federation works there when the manifest declares the workload_identity capability and its network rules cover Entra's token endpoint, and its requests go through the host.
 func (c *AzureCredentials) Credential(ctx context.Context) (azcore.TokenCredential, error) {
-	if Brokered() {
-		if c.Federated() {
-			return nil, ambientCredentials("tenant_id and client_id sign in with Marmot's identity; use the connection string or key settings of the plugin")
-		}
-		return nil, ambientCredentials("the Marmot server's own Azure credential (use_default) is not available; use the connection string or key settings of the plugin")
+	if Brokered() && !c.Federated() {
+		return nil, ambientCredentials("the Marmot server's own Azure credential (use_default) is not available; set tenant_id and client_id, or use the connection string or key settings of the plugin")
 	}
 	if !c.Federated() {
 		cred, err := azidentity.NewDefaultAzureCredential(nil)
@@ -109,10 +106,15 @@ func (c *AzureCredentials) Credential(ctx context.Context) (azcore.TokenCredenti
 	}
 	file, ok := IdentityTokenFile(ctx)
 	if !ok {
-		return nil, ErrNoIdentityToken
+		return nil, noIdentityToken()
+	}
+	clientOptions := azureClientOptions
+	if Brokered() {
+		// A sandboxed plugin has no network of its own: the token requests leave through the host.
+		clientOptions.Transport = HTTPClient(ctx)
 	}
 	cred, err := azidentity.NewWorkloadIdentityCredential(&azidentity.WorkloadIdentityCredentialOptions{
-		ClientOptions:            azureClientOptions,
+		ClientOptions:            clientOptions,
 		DisableInstanceDiscovery: azureClientOptions.Cloud.ActiveDirectoryAuthorityHost != "",
 		TenantID:                 c.TenantID,
 		ClientID:                 c.ClientID,

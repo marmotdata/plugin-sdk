@@ -69,10 +69,12 @@ type sourcePlugin struct {
 	dialHandler DialHandler
 	dialUnix    UnixDialHandler
 	resolver    Resolver
+	identity    IdentityHandler
 }
 
 func (p *sourcePlugin) GRPCServer(broker *goplugin.GRPCBroker, s *grpc.Server) error {
 	setBroker(broker)
+	setServedPermissions(p.meta.Permissions)
 	proto.RegisterSourceServer(s, &grpcServer{meta: p.meta, source: p.source})
 	return nil
 }
@@ -81,9 +83,9 @@ func (p *sourcePlugin) GRPCClient(ctx context.Context, broker *goplugin.GRPCBrok
 	if p.dialHandler != nil {
 		go broker.AcceptAndServe(hostServiceID, func(opts []grpc.ServerOption) *grpc.Server {
 			server := grpc.NewServer(opts...)
-			proto.RegisterHostServer(server, &hostServer{dial: p.dialHandler, dialUnix: p.dialUnix, resolver: p.resolver})
+			proto.RegisterHostServer(server, &hostServer{dial: p.dialHandler, dialUnix: p.dialUnix, resolver: p.resolver, identity: p.identity})
 			return server
 		})
 	}
-	return &grpcClient{client: proto.NewSourceClient(c), brokered: p.dialHandler != nil}, nil
+	return &grpcClient{client: proto.NewSourceClient(c), brokered: p.dialHandler != nil, identity: p.identity != nil}, nil
 }

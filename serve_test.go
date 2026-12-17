@@ -63,7 +63,7 @@ func TestServeWithoutAManifestDeclaresNothing(t *testing.T) {
 	require.NoError(t, prepareServe(config))
 	assert.Nil(t, config.Meta.Permissions, "permissions come from the manifest alone, never from the Meta a plugin passes")
 	assert.True(t, config.Meta.SupportsQuery)
-	assert.Equal(t, []string{HostCapabilityBrokeredNet}, config.Meta.HostCapabilities)
+	assert.Equal(t, []string{HostCapabilityBrokeredNet, HostCapabilityIdentity}, config.Meta.HostCapabilities)
 	assert.Equal(t, ProtocolVersion, config.Meta.ProtocolVersion)
 }
 

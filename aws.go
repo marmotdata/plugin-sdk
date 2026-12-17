@@ -31,6 +31,10 @@ type AWSCredentials struct {
 	// and then_assume.external_id, so saved configs keep working.
 	Role           string `json:"role,omitempty" hidden:"true" description:"Deprecated: use then_assume.role_arn"`
 	RoleExternalID string `json:"role_external_id,omitempty" hidden:"true" description:"Deprecated: use then_assume.external_id"`
+
+	// SharedConfigFiles and SharedCredentialsFiles are the AWS config and credentials files a profile is read from, in place of the ones in the home directory. They are not settings: a plugin that runs sandboxed (see Brokered) has no home directory to read, so one that offers profiles takes the files' paths in settings of its own, declares those settings under permissions.files in its manifest and copies them here before calling NewAWSConfig. Outside a sandbox they are ignored.
+	SharedConfigFiles      []string `json:"-"`
+	SharedCredentialsFiles []string `json:"-"`
 }
 
 // AWSAssumeRole is a role assumed with AssumeRole on top of whatever the
@@ -135,13 +139,16 @@ func (c *AWSCredentials) Federate(raw RawConfig) error {
 	return nil
 }
 
-// checkBrokered refuses every way of signing in that takes credentials from the machine the plugin runs on.
+// checkBrokered refuses every way of signing in that takes credentials from the machine the plugin runs on. A role assumed with Marmot's identity is not one of them: the token comes from the host for this pipeline alone, and its absence is reported where it is read. Nor is a profile read from files the plugin was given.
 func (c *AWSCredentials) checkBrokered() error {
 	switch {
 	case c.RoleARN != "":
-		return ambientCredentials("role_arn signs in with Marmot's identity; set id and secret")
+		return nil
 	case c.Profile != "":
-		return ambientCredentials("profile reads a credentials file on the Marmot server; set id and secret")
+		if len(c.SharedConfigFiles) == 0 && len(c.SharedCredentialsFiles) == 0 {
+			return ambientCredentials("profile reads a credentials file from the home directory, which a sandboxed plugin does not have; set id and secret, or use a plugin that takes the path of the AWS config file as a setting")
+		}
+		return nil
 	case c.ID == "" || c.Secret == "":
 		return ambientCredentials("the AWS default credential chain and the instance metadata service are not available; set id and secret")
 	case c.UseDefault:
@@ -233,7 +240,7 @@ func contains(slice []string, item string) bool {
 	return false
 }
 
-// NewAWSConfig builds the AWS configuration the credentials describe. In a plugin the host runs sandboxed (see Brokered) the requests go through the host and only static keys are accepted, optionally followed by then_assume: the default chain, a profile, the instance metadata service and Marmot's identity are refused with ErrAmbientCredentials.
+// NewAWSConfig builds the AWS configuration the credentials describe. In a plugin the host runs sandboxed (see Brokered) the requests go through the host and nothing is taken from the machine: the default chain, the instance metadata service and the home directory's profiles are refused with ErrAmbientCredentials. What works there is static keys, a role assumed with Marmot's identity when the manifest declares the workload_identity capability, and a profile from the files named in SharedConfigFiles and SharedCredentialsFiles, each optionally followed by then_assume. Roles are assumed at the Security Token Service, which the manifest allows by declaring the aws sign-in.
 func (a *AWSConfig) NewAWSConfig(ctx context.Context) (aws.Config, error) {
 	var opts []func(*config.LoadOptions) error
 
@@ -245,8 +252,8 @@ func (a *AWSConfig) NewAWSConfig(ctx context.Context) (aws.Config, error) {
 		opts = append(opts,
 			config.WithHTTPClient(HTTPClient(ctx)),
 			config.WithEC2IMDSClientEnableState(imds.ClientDisabled),
-			config.WithSharedConfigFiles([]string{}),
-			config.WithSharedCredentialsFiles([]string{}),
+			config.WithSharedConfigFiles(append([]string{}, a.Credentials.SharedConfigFiles...)),
+			config.WithSharedCredentialsFiles(append([]string{}, a.Credentials.SharedCredentialsFiles...)),
 		)
 	}
 
@@ -372,7 +379,7 @@ func ShouldIncludeResource(name string, filter Filter) bool {
 func (a *AWSConfig) federatedCredentials(ctx context.Context, cfg aws.Config) (aws.CredentialsProvider, error) {
 	file, ok := IdentityTokenFile(ctx)
 	if !ok {
-		return nil, ErrNoIdentityToken
+		return nil, noIdentityToken()
 	}
 	stsCfg := cfg
 	stsCfg.Credentials = aws.AnonymousCredentials{}

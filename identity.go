@@ -111,18 +111,23 @@ func IdentityTokenFile(ctx context.Context) (string, bool) {
 // gets the next. Use it where a plugin presents the token itself, such as a
 // bearer token; the cloud helpers read the file on their own.
 func IdentityToken(ctx context.Context) (string, error) {
-	if Brokered() {
-		return "", fmt.Errorf("%w: Marmot's identity token is not given to this plugin", ErrAmbientCredentials)
-	}
 	path, ok := IdentityTokenFile(ctx)
 	if !ok {
-		return "", ErrNoIdentityToken
+		return "", noIdentityToken()
 	}
 	token, err := os.ReadFile(path) //nolint:gosec // the host's own token file for this call
 	if err != nil {
 		return "", fmt.Errorf("reading the identity token: %w", err)
 	}
 	return strings.TrimSpace(string(token)), nil
+}
+
+// noIdentityToken is the error of a call that carries no identity token. In a plugin the host runs sandboxed (see Brokered) it says why: such a plugin has one only for a config that signs in with Marmot's identity, and only when its manifest declares the workload_identity capability.
+func noIdentityToken() error {
+	if Brokered() {
+		return ambientCredentials("this call carries no Marmot identity token; a sandboxed plugin has one when the configuration signs in with Marmot's identity and marmot-plugin.yaml declares the workload_identity capability")
+	}
+	return ErrNoIdentityToken
 }
 
 // identityTokenRefresh is how often the host rewrites the token file.

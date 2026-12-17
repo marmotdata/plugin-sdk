@@ -460,8 +460,9 @@ var Source_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
-	Host_Dial_FullMethodName    = "/marmot.plugin.v1.Host/Dial"
-	Host_Resolve_FullMethodName = "/marmot.plugin.v1.Host/Resolve"
+	Host_Dial_FullMethodName          = "/marmot.plugin.v1.Host/Dial"
+	Host_Resolve_FullMethodName       = "/marmot.plugin.v1.Host/Resolve"
+	Host_IdentityToken_FullMethodName = "/marmot.plugin.v1.Host/IdentityToken"
 )
 
 // HostClient is the client API for Host service.
@@ -485,6 +486,11 @@ type HostClient interface {
 	// records. The host decides which names it answers for and which
 	// addresses it gives out.
 	Resolve(ctx context.Context, in *ResolveRequest, opts ...grpc.CallOption) (*ResolveResponse, error)
+	// IdentityToken asks for a Marmot identity token for an audience, for a
+	// plugin that signs in to a system with Marmot's identity. The host
+	// decides whether this plugin and this call get one, and for which
+	// audience; a host that gives this plugin none answers Unimplemented.
+	IdentityToken(ctx context.Context, in *IdentityTokenRequest, opts ...grpc.CallOption) (*IdentityTokenResponse, error)
 }
 
 type hostClient struct {
@@ -518,6 +524,16 @@ func (c *hostClient) Resolve(ctx context.Context, in *ResolveRequest, opts ...gr
 	return out, nil
 }
 
+func (c *hostClient) IdentityToken(ctx context.Context, in *IdentityTokenRequest, opts ...grpc.CallOption) (*IdentityTokenResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(IdentityTokenResponse)
+	err := c.cc.Invoke(ctx, Host_IdentityToken_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // HostServer is the server API for Host service.
 // All implementations must embed UnimplementedHostServer
 // for forward compatibility.
@@ -539,6 +555,11 @@ type HostServer interface {
 	// records. The host decides which names it answers for and which
 	// addresses it gives out.
 	Resolve(context.Context, *ResolveRequest) (*ResolveResponse, error)
+	// IdentityToken asks for a Marmot identity token for an audience, for a
+	// plugin that signs in to a system with Marmot's identity. The host
+	// decides whether this plugin and this call get one, and for which
+	// audience; a host that gives this plugin none answers Unimplemented.
+	IdentityToken(context.Context, *IdentityTokenRequest) (*IdentityTokenResponse, error)
 	mustEmbedUnimplementedHostServer()
 }
 
@@ -554,6 +575,9 @@ func (UnimplementedHostServer) Dial(grpc.BidiStreamingServer[NetFrame, NetFrame]
 }
 func (UnimplementedHostServer) Resolve(context.Context, *ResolveRequest) (*ResolveResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Resolve not implemented")
+}
+func (UnimplementedHostServer) IdentityToken(context.Context, *IdentityTokenRequest) (*IdentityTokenResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method IdentityToken not implemented")
 }
 func (UnimplementedHostServer) mustEmbedUnimplementedHostServer() {}
 func (UnimplementedHostServer) testEmbeddedByValue()              {}
@@ -601,6 +625,24 @@ func _Host_Resolve_Handler(srv interface{}, ctx context.Context, dec func(interf
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Host_IdentityToken_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(IdentityTokenRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(HostServer).IdentityToken(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Host_IdentityToken_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(HostServer).IdentityToken(ctx, req.(*IdentityTokenRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Host_ServiceDesc is the grpc.ServiceDesc for Host service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -611,6 +653,10 @@ var Host_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Resolve",
 			Handler:    _Host_Resolve_Handler,
+		},
+		{
+			MethodName: "IdentityToken",
+			Handler:    _Host_IdentityToken_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

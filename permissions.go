@@ -40,18 +40,139 @@ const (
 	CapabilityTools Capability = "tools"
 	// CapabilityTriggers is a Source that implements Watcher.
 	CapabilityTriggers Capability = "triggers"
+	// CapabilityWorkloadIdentity lets the plugin sign in to the systems its network rules cover with Marmot's identity: a short-lived token the host mints for the pipeline, which the plugin presents or exchanges. See IdentityToken and the federation helpers.
+	CapabilityWorkloadIdentity Capability = "workload_identity"
 )
 
 // Capabilities lists every capability a manifest may declare, in the order hosts show them.
 func Capabilities() []Capability {
-	return []Capability{CapabilityDocumentation, CapabilityStatistics, CapabilityRunHistory, CapabilityGlossary, CapabilityZoneBindings, CapabilityDataPreview, CapabilityQuery, CapabilityTools, CapabilityTriggers}
+	return []Capability{CapabilityDocumentation, CapabilityStatistics, CapabilityRunHistory, CapabilityGlossary, CapabilityZoneBindings, CapabilityDataPreview, CapabilityQuery, CapabilityTools, CapabilityTriggers, CapabilityWorkloadIdentity}
 }
 
-// Permissions is what a plugin declares it needs: the network endpoints it connects to, the local files it opens and the capabilities it uses. A host shows them to the person approving the plugin and holds the plugin to them.
+// Permissions is what a plugin declares it needs: the network endpoints it connects to, the local files it opens, the capabilities it uses and the sign-ins it asks the host to run for it. A host shows them to the person approving the plugin and holds the plugin to them.
 type Permissions struct {
 	Network      []NetworkRule `json:"network,omitempty"`
 	Files        []FileRule    `json:"files,omitempty"`
 	Capabilities []Capability  `json:"capabilities,omitempty"`
+	SignIn       []HostSignIn  `json:"sign_in,omitempty"`
+}
+
+// The types of sign-in a manifest may declare.
+const (
+	// HostSignInOAuth2 is a one-click sign-in the host runs as an OAuth 2 authorization code flow with PKCE. The host keeps the client secret and the refresh token and writes a fresh access token into the setting named by TokenField before each call.
+	HostSignInOAuth2 = "oauth2"
+	// HostSignInGitHub reuses the host's GitHub connection: the host writes a short-lived token limited to the repositories and permissions chosen for the pipeline into the config before each call.
+	HostSignInGitHub = "github"
+	// HostSignInAWS signs in to AWS through its Security Token Service, for the AWS credential helper: assuming a role with Marmot's identity or with keys. It allows connections to the STS endpoints without a network rule of their own.
+	HostSignInAWS = "aws"
+)
+
+// HostSignIn is one sign-in a plugin asks the host to run for it, so that the plugin holds only a short-lived token and never the secret behind it. Type is HostSignInOAuth2, HostSignInGitHub or HostSignInAWS; the other fields belong to HostSignInOAuth2.
+type HostSignIn struct {
+	Type string `json:"type"`
+	// AuthorizeURL and TokenURL are the system's OAuth endpoints. Both must be https and at hosts the network rules name, so the person approving the plugin sees where the sign-in goes.
+	AuthorizeURL string `json:"authorize_url,omitempty"`
+	TokenURL     string `json:"token_url,omitempty"`
+	// Scopes are the OAuth scopes asked for.
+	Scopes []string `json:"scopes,omitempty"`
+	// TokenField is the config setting the host writes the access token into.
+	TokenField string `json:"token_field,omitempty"`
+}
+
+// maxSignIns caps the sign-ins of one manifest and maxScopes the scopes of one sign-in.
+const (
+	maxSignIns = 8
+	maxScopes  = 32
+)
+
+var scopePattern = regexp.MustCompile(`^[\x21\x23-\x5b\x5d-\x7e]{1,128}$`)
+
+// String renders the sign-in as it is written in a manifest, on one line.
+func (s HostSignIn) String() string {
+	if s.Type != HostSignInOAuth2 {
+		return "type: " + s.Type
+	}
+	parts := []string{"type: " + s.Type, "authorize_url: " + s.AuthorizeURL, "token_url: " + s.TokenURL}
+	if len(s.Scopes) > 0 {
+		parts = append(parts, "scopes: ["+strings.Join(s.Scopes, ", ")+"]")
+	}
+	return strings.Join(append(parts, "token_field: "+s.TokenField), ", ")
+}
+
+// validate checks one sign-in against the network rules it is declared beside.
+func (s HostSignIn) validate(p Permissions) error {
+	switch s.Type {
+	case HostSignInGitHub, HostSignInAWS:
+		if s.AuthorizeURL != "" || s.TokenURL != "" || len(s.Scopes) > 0 || s.TokenField != "" {
+			return fmt.Errorf("a %s sign-in takes no other settings", s.Type)
+		}
+		return nil
+	case HostSignInOAuth2:
+	case "":
+		return fmt.Errorf("a sign-in needs a type: %s, %s or %s", HostSignInOAuth2, HostSignInGitHub, HostSignInAWS)
+	default:
+		return fmt.Errorf("%q is not a type of sign-in; the types are %s, %s and %s", s.Type, HostSignInOAuth2, HostSignInGitHub, HostSignInAWS)
+	}
+	for name, raw := range map[string]string{"authorize_url": s.AuthorizeURL, "token_url": s.TokenURL} {
+		if raw == "" {
+			return fmt.Errorf("an oauth2 sign-in needs %s", name)
+		}
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" {
+			return fmt.Errorf("%s %q must be an https URL without a user name or fragment", name, raw)
+		}
+		port := 443
+		if text := u.Port(); text != "" {
+			if port, err = strconv.Atoi(text); err != nil {
+				return fmt.Errorf("%s %q has a port that is not a number", name, raw)
+			}
+		}
+		// Only a rule that names the host covers it: what a from_config rule allows is not known until a pipeline is configured.
+		if !(Permissions{Network: p.Network}).Allows(nil, u.Hostname(), port) {
+			return fmt.Errorf("%s is at %s:%d, which no network rule names; add \"- {host: %s, port: %d}\" to permissions.network", name, strings.ToLower(u.Hostname()), port, strings.ToLower(u.Hostname()), port)
+		}
+	}
+	if !configKeyPattern.MatchString(s.TokenField) {
+		return fmt.Errorf("token_field %q must name the config setting the access token is written into, such as access_token", s.TokenField)
+	}
+	if len(s.Scopes) > maxScopes {
+		return fmt.Errorf("%d scopes is above the %d allowed", len(s.Scopes), maxScopes)
+	}
+	for i, scope := range s.Scopes {
+		if !scopePattern.MatchString(scope) {
+			return fmt.Errorf("scopes[%d] %q is not an OAuth scope", i, scope)
+		}
+		if slices.Contains(s.Scopes[:i], scope) {
+			return fmt.Errorf("scopes[%d] %q is listed twice", i, scope)
+		}
+	}
+	return nil
+}
+
+// covers reports whether an approved sign-in allows everything other does: the same sign-in asking for no scope the approved one lacks.
+func (s HostSignIn) covers(other HostSignIn) bool {
+	if s.Type != other.Type || s.AuthorizeURL != other.AuthorizeURL || s.TokenURL != other.TokenURL || s.TokenField != other.TokenField {
+		return false
+	}
+	for _, scope := range other.Scopes {
+		if !slices.Contains(s.Scopes, scope) {
+			return false
+		}
+	}
+	return true
+}
+
+// HasSignIn reports whether the permissions declare a sign-in of the given type.
+func (p Permissions) HasSignIn(signInType string) bool {
+	return slices.ContainsFunc(p.SignIn, func(s HostSignIn) bool { return s.Type == signInType })
+}
+
+// awsSTSHostPattern matches the endpoints of the AWS Security Token Service: the global one and the regional ones, in every partition.
+var awsSTSHostPattern = regexp.MustCompile(`^sts(-fips)?(\.[a-z0-9-]+)?\.amazonaws\.com(\.cn)?$`)
+
+// impliedAllows reports whether a declared sign-in allows a connection no network rule names. An aws sign-in allows the STS endpoints on 443, which is where a role is assumed, so the manifest of a plugin for AWS need not list one per region.
+func (p Permissions) impliedAllows(host string, port int) bool {
+	return port == 443 && p.HasSignIn(HostSignInAWS) && awsSTSHostPattern.MatchString(host)
 }
 
 // FileAccess is what a plugin may do with a local file or directory.
@@ -188,6 +309,23 @@ func (p Permissions) Validate() error {
 		}
 		if slices.ContainsFunc(p.Files[:i], func(earlier FileRule) bool { return earlier.FromConfig == rule.FromConfig }) {
 			return fmt.Errorf("permissions.files[%d]: from_config %q is listed twice", i, rule.FromConfig)
+		}
+	}
+	if len(p.SignIn) > maxSignIns {
+		return fmt.Errorf("permissions.sign_in: %d sign-ins is above the %d allowed", len(p.SignIn), maxSignIns)
+	}
+	for i, signIn := range p.SignIn {
+		if err := signIn.validate(p); err != nil {
+			return fmt.Errorf("permissions.sign_in[%d]: %w", i, err)
+		}
+		for _, earlier := range p.SignIn[:i] {
+			switch {
+			case earlier.Type != signIn.Type:
+			case signIn.Type != HostSignInOAuth2:
+				return fmt.Errorf("permissions.sign_in[%d]: the %s sign-in is listed twice", i, signIn.Type)
+			case earlier.TokenField == signIn.TokenField:
+				return fmt.Errorf("permissions.sign_in[%d]: token_field %q is written by two sign-ins", i, signIn.TokenField)
+			}
 		}
 	}
 	known := Capabilities()
@@ -338,8 +476,13 @@ func (p Permissions) Covers(other Permissions) bool {
 
 // Equal reports whether p and other declare the same rules and capabilities, in any order.
 func (p Permissions) Equal(other Permissions) bool {
-	if len(p.Network) != len(other.Network) || len(p.Files) != len(other.Files) || len(p.Capabilities) != len(other.Capabilities) {
+	if len(p.Network) != len(other.Network) || len(p.Files) != len(other.Files) || len(p.Capabilities) != len(other.Capabilities) || len(p.SignIn) != len(other.SignIn) {
 		return false
+	}
+	for _, signIn := range other.SignIn {
+		if !slices.ContainsFunc(p.SignIn, func(own HostSignIn) bool { return own.covers(signIn) && signIn.covers(own) }) {
+			return false
+		}
 	}
 	for _, rule := range other.Files {
 		if !slices.ContainsFunc(p.Files, func(own FileRule) bool { return own.normalized() == rule.normalized() }) {
@@ -367,6 +510,8 @@ type PermissionGrowth struct {
 	Files []FileRule `json:"files,omitempty"`
 	// Capabilities holds the capabilities the new version adds.
 	Capabilities []Capability `json:"capabilities,omitempty"`
+	// SignIn holds the new version's sign-ins that no approved one covers: a new sign-in, other endpoints, another setting or another scope.
+	SignIn []HostSignIn `json:"sign_in,omitempty"`
 	// ToolsChanged is set when the new version has tools and its tool manifest differs from the approved one.
 	ToolsChanged bool `json:"tools_changed,omitempty"`
 	// TriggersChanged is set when the new version has triggers and its trigger manifest differs from the approved one.
@@ -375,7 +520,7 @@ type PermissionGrowth struct {
 
 // Empty reports whether nothing grew.
 func (g PermissionGrowth) Empty() bool {
-	return len(g.Network) == 0 && len(g.Files) == 0 && len(g.Capabilities) == 0 && !g.ToolsChanged && !g.TriggersChanged
+	return len(g.Network) == 0 && len(g.Files) == 0 && len(g.Capabilities) == 0 && len(g.SignIn) == 0 && !g.ToolsChanged && !g.TriggersChanged
 }
 
 // Diff returns what next allows that p does not. Rules and capabilities that next drops are not growth.
@@ -394,6 +539,11 @@ func (p Permissions) Diff(next Permissions) PermissionGrowth {
 	for _, capability := range next.Capabilities {
 		if !p.HasCapability(capability) {
 			growth.Capabilities = append(growth.Capabilities, capability)
+		}
+	}
+	for _, signIn := range next.SignIn {
+		if !slices.ContainsFunc(p.SignIn, func(approved HostSignIn) bool { return approved.covers(signIn) }) {
+			growth.SignIn = append(growth.SignIn, signIn)
 		}
 	}
 	return growth
@@ -425,7 +575,7 @@ func (p Permissions) Allows(config RawConfig, host string, port int) bool {
 			return true
 		}
 	}
-	return false
+	return p.impliedAllows(host, port)
 }
 
 // AllowsName reports whether the permissions allow a connection to host on some port for a plugin running with config. A host uses it to decide whether to answer a DNS question about the name; the port is checked when the plugin connects.
@@ -447,7 +597,7 @@ func (p Permissions) AllowsName(config RawConfig, host string) bool {
 			}
 		}
 	}
-	return false
+	return p.impliedAllows(host, 443)
 }
 
 // unixPrefix marks a config value that names a Unix socket rather than a host.

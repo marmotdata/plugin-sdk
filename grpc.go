@@ -262,20 +262,67 @@ func decodeQueryRequest(configJSON, queryJSON []byte) (RawConfig, QueryRequest, 
 	return config, queryReq, nil
 }
 
+// withBrokeredIdentity is withIdentity for a plugin that runs sandboxed.
+func withBrokeredIdentity(ctx context.Context, config RawConfig, file string) (context.Context, error) {
+	if file != "" {
+		return ctx, fmt.Errorf("%w: the host sent an identity token file, which a sandboxed plugin is never given", ErrAmbientCredentials)
+	}
+	if !Federated(config) {
+		return ctx, nil
+	}
+	if !declaresCapability(CapabilityWorkloadIdentity) {
+		return ctx, fmt.Errorf("%w: this configuration signs in with Marmot's identity, which a sandboxed plugin gets only when its marmot-plugin.yaml declares it; add %q to permissions.capabilities", ErrAmbientCredentials, CapabilityWorkloadIdentity)
+	}
+	tokens, err := startTokenFile(ctx, brokeredIdentityToken, Audience(config))
+	if err != nil {
+		return ctx, err
+	}
+	// The call's context ends when the call does, and the token goes with it.
+	go func() {
+		<-ctx.Done()
+		_ = tokens.Stop()
+	}()
+	return WithIdentityTokenFile(ctx, tokens.path), nil
+}
+
+// served holds what the plugin process declared when it started serving, for the checks that run on each call.
+var served struct {
+	mu          sync.Mutex
+	permissions *Permissions
+}
+
+func setServedPermissions(permissions *Permissions) {
+	served.mu.Lock()
+	defer served.mu.Unlock()
+	served.permissions = permissions
+}
+
+// declaresCapability reports whether the manifest this plugin process serves with declares capability.
+func declaresCapability(capability Capability) bool {
+	served.mu.Lock()
+	defer served.mu.Unlock()
+	return served.permissions != nil && served.permissions.HasCapability(capability)
+}
+
 // grpcClient runs inside the host process and adapts RemoteSource calls
 // onto the plugin's gRPC service.
 type grpcClient struct {
 	client proto.SourceClient
-	// brokered is set for a plugin the host runs sandboxed, which is never handed Marmot's identity.
+	// brokered is set for a plugin the host runs sandboxed, which is never handed Marmot's identity as a file.
 	brokered bool
+	// identity is set when the host answers a sandboxed plugin's requests for an identity token.
+	identity bool
 }
 
-// identityFor is the package's identityFor for this plugin: a sandboxed plugin gets no identity token, so a config that asks for one is refused before anything is minted.
+// identityFor is the package's identityFor for this plugin. A sandboxed plugin is never sent a token file, which names a path on the host: it asks the host for its token over the Host service, so nothing is minted here, and without an IdentityHandler a config that signs in with Marmot's identity is refused before the plugin runs.
 func (c *grpcClient) identityFor(ctx context.Context, config RawConfig) (string, func() error, error) {
-	if c.brokered && Federated(config) {
-		return "", func() error { return nil }, fmt.Errorf("%w: this configuration signs in with Marmot's identity, which a sandboxed plugin is not given", ErrAmbientCredentials)
+	if !c.brokered {
+		return identityFor(ctx, config)
 	}
-	return identityFor(ctx, config)
+	if Federated(config) && !c.identity {
+		return "", func() error { return nil }, fmt.Errorf("%w: this configuration signs in with Marmot's identity, which this host does not give a sandboxed plugin", ErrAmbientCredentials)
+	}
+	return "", func() error { return nil }, nil
 }
 
 func (c *grpcClient) GetMeta(ctx context.Context) (*Meta, error) {
@@ -372,9 +419,11 @@ func (c *grpcClient) FetchSampleData(ctx context.Context, config RawConfig, a *A
 // withIdentity attaches the token file the host minted for this call.
 // A federated config that arrived without one is refused here, before
 // the plugin builds a credential that would fail less clearly.
+//
+// A plugin the host runs sandboxed (see Brokered) is never sent a file. When its manifest declares the workload_identity capability, the token is asked of the host instead and kept fresh in a file of the plugin's own for as long as the call runs, so everything that reads IdentityTokenFile works the same in both modes.
 func withIdentity(ctx context.Context, config RawConfig, file string) (context.Context, error) {
-	if Brokered() && (file != "" || Federated(config)) {
-		return ctx, fmt.Errorf("%w: this configuration signs in with Marmot's identity", ErrAmbientCredentials)
+	if Brokered() {
+		return withBrokeredIdentity(ctx, config, file)
 	}
 	if file == "" {
 		if Federated(config) {

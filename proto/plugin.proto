@@ -163,6 +163,20 @@ service Host {
   // records. The host decides which names it answers for and which
   // addresses it gives out.
   rpc Resolve(ResolveRequest) returns (ResolveResponse);
+  // IdentityToken asks for a Marmot identity token for an audience, for a
+  // plugin that signs in to a system with Marmot's identity. The host
+  // decides whether this plugin and this call get one, and for which
+  // audience; a host that gives this plugin none answers Unimplemented.
+  rpc IdentityToken(IdentityTokenRequest) returns (IdentityTokenResponse);
+}
+
+message IdentityTokenRequest {
+  // The audience the token is for, as the config of the call names it.
+  string audience = 1;
+}
+
+message IdentityTokenResponse {
+  string token = 1;
 }
 
 message ResolveRequest {

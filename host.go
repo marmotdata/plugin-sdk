@@ -38,12 +38,14 @@ type OpenOptions struct {
 	Env []string
 	// ExtraFiles are passed to the process as file descriptors 3 and up, after any already on Cmd.
 	ExtraFiles []*os.File
-	// DialHandler, when set, runs the plugin in brokered mode: the process is told through BrokeredNetEnv that it has no network access of its own, and every connection it opens with Dialer, HTTPClient, HTTPTransport or GRPCDialOptions is opened by this handler. Such a plugin is never given Marmot's identity. The plugin must list HostCapabilityBrokeredNet in Meta.HostCapabilities. Setting the handler confines nothing by itself: keeping the process off the network is the launcher's job.
+	// DialHandler, when set, runs the plugin in brokered mode: the process is told through BrokeredNetEnv that it has no network access of its own, and every connection it opens with Dialer, HTTPClient, HTTPTransport or GRPCDialOptions is opened by this handler. Such a plugin is given Marmot's identity only through an IdentityHandler. The plugin must list HostCapabilityBrokeredNet in Meta.HostCapabilities. Setting the handler confines nothing by itself: keeping the process off the network is the launcher's job.
 	DialHandler DialHandler
 	// UnixDialHandler, when set with DialHandler, opens the Unix sockets a brokered plugin dials. Without it those dials are refused.
 	UnixDialHandler UnixDialHandler
 	// Resolver, when set with DialHandler, answers the DNS questions a brokered plugin asks with LookupHost, LookupSRV and LookupTXT, for drivers that need more than a connection to a name. Without it those lookups fail in the plugin.
 	Resolver Resolver
+	// IdentityHandler, when set with DialHandler, answers a brokered plugin's requests for Marmot's identity token, for a config that signs in with it. Without it such a config is refused before the plugin runs.
+	IdentityHandler IdentityHandler
 	// MaxResultBytes, when positive, caps the size of any one message the plugin sends back, such as a whole discovery result or one chunk of query rows. A larger one fails the call with the gRPC status ResourceExhausted before it is read into memory. Zero leaves it uncapped.
 	MaxResultBytes int
 	// CallTimeout, when positive, bounds every call to the plugin, from the request to the last byte of its answer, including a streamed query. WatchTrigger is exempt, since a watch runs until the host stops it.
@@ -58,8 +60,8 @@ func OpenWithOptions(path string, sha256sum []byte, logger hclog.Logger, opts Op
 	if opts.MaxResultBytes < 0 || opts.CallTimeout < 0 {
 		return nil, fmt.Errorf("opening plugin %s: MaxResultBytes and CallTimeout cannot be negative", path)
 	}
-	if (opts.Resolver != nil || opts.UnixDialHandler != nil) && opts.DialHandler == nil {
-		return nil, fmt.Errorf("opening plugin %s: a Resolver or UnixDialHandler needs a DialHandler", path)
+	if (opts.Resolver != nil || opts.UnixDialHandler != nil || opts.IdentityHandler != nil) && opts.DialHandler == nil {
+		return nil, fmt.Errorf("opening plugin %s: a Resolver, UnixDialHandler or IdentityHandler needs a DialHandler", path)
 	}
 	if logger == nil {
 		logger = hclog.NewNullLogger()
@@ -89,7 +91,7 @@ func OpenWithOptions(path string, sha256sum []byte, logger hclog.Logger, opts Op
 	client := goplugin.NewClient(&goplugin.ClientConfig{
 		HandshakeConfig: Handshake,
 		Plugins: map[string]goplugin.Plugin{
-			PluginSetName: &sourcePlugin{dialHandler: opts.DialHandler, dialUnix: opts.UnixDialHandler, resolver: opts.Resolver},
+			PluginSetName: &sourcePlugin{dialHandler: opts.DialHandler, dialUnix: opts.UnixDialHandler, resolver: opts.Resolver, identity: opts.IdentityHandler},
 		},
 		Cmd:              cmd,
 		SkipHostEnv:      true,

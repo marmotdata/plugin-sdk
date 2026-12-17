@@ -608,6 +608,55 @@ type hostServer struct {
 	dial     DialHandler
 	dialUnix UnixDialHandler
 	resolver Resolver
+	identity IdentityHandler
+}
+
+// IdentityHandler mints a Marmot identity token on behalf of a plugin the host runs without network access, which asks for one when the config of a call signs in with Marmot's identity. audience is what the plugin asked for and is not to be trusted: the handler mints only for the audience it derives itself from the config of the call (DeriveAudience) and refuses any other. The text of a returned error is sent to the plugin; return a gRPC status error to choose its code.
+type IdentityHandler func(ctx context.Context, audience string) (string, error)
+
+// maxAudienceSize bounds the audience a plugin may ask a token for.
+const maxAudienceSize = 2048
+
+func (h *hostServer) IdentityToken(ctx context.Context, req *proto.IdentityTokenRequest) (*proto.IdentityTokenResponse, error) {
+	if h.identity == nil {
+		return nil, status.Error(codes.Unimplemented, "the host gives this plugin no identity token")
+	}
+	if req.GetAudience() == "" || len(req.GetAudience()) > maxAudienceSize {
+		return nil, status.Error(codes.InvalidArgument, "an identity token needs an audience")
+	}
+	token, err := h.identity(ctx, req.GetAudience())
+	if err != nil {
+		if _, isStatus := status.FromError(err); isStatus {
+			return nil, err
+		}
+		return nil, status.Error(codes.PermissionDenied, err.Error())
+	}
+	return &proto.IdentityTokenResponse{Token: token}, nil
+}
+
+// brokeredIdentityToken asks the host for a Marmot identity token for audience. It is the minter of a plugin that runs without network access.
+func brokeredIdentityToken(ctx context.Context, audience string) (string, error) {
+	client, err := hostClient()
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.IdentityToken(ctx, &proto.IdentityTokenRequest{Audience: audience})
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		if st, ok := status.FromError(err); ok {
+			if st.Code() == codes.Unimplemented {
+				return "", ambientCredentials("this Marmot gives sandboxed plugins no identity token, so sign in with credentials from the plugin's own settings")
+			}
+			return "", errors.New(st.Message())
+		}
+		return "", err
+	}
+	if resp.GetToken() == "" {
+		return "", errors.New("the host answered with an empty identity token")
+	}
+	return resp.GetToken(), nil
 }
 
 func (h *hostServer) Dial(stream proto.Host_DialServer) error {

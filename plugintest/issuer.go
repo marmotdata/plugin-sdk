@@ -21,6 +21,8 @@ import (
 	"time"
 
 	pluginsdk "github.com/marmotdata/plugin-sdk"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // Issuer is a stand-in for a Marmot server's workload identity issuer, for
@@ -128,6 +130,16 @@ func (i *Issuer) Mint(subject, audience string, extra map[string]any) string {
 // Minter returns a minter for subject, as the host installs for a call.
 func (i *Issuer) Minter(subject string) pluginsdk.IdentityMinter {
 	return func(_ context.Context, audience string) (string, error) {
+		return i.Mint(subject, audience, nil), nil
+	}
+}
+
+// Handler returns the identity handler of a host that runs the plugin without network access of its own (pluginsdk.OpenOptions.IdentityHandler). Like a real host it mints for subject and for the one audience it derived for the call, and refuses a request for any other.
+func (i *Issuer) Handler(subject, audience string) pluginsdk.IdentityHandler {
+	return func(_ context.Context, asked string) (string, error) {
+		if asked != audience {
+			return "", status.Errorf(codes.PermissionDenied, "refused to mint an identity token for %q: this call signs in to %q", asked, audience)
+		}
 		return i.Mint(subject, audience, nil), nil
 	}
 }

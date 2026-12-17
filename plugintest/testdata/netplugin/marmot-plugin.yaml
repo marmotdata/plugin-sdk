@@ -14,8 +14,10 @@ permissions:
       default_port: 443
     - from_config: socket
       default_port: 5432
+    - from_config: identity_url
+      default_port: 443
   files:
     - from_config: path
     - from_config: journal
       access: read_write
-  capabilities: [documentation, data_preview]
+  capabilities: [documentation, data_preview, workload_identity]

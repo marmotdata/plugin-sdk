@@ -950,6 +950,95 @@ func (x *TriggerEventMessage) GetEventJson() []byte {
 	return nil
 }
 
+type IdentityTokenRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The audience the token is for, as the config of the call names it.
+	Audience      string `protobuf:"bytes,1,opt,name=audience,proto3" json:"audience,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IdentityTokenRequest) Reset() {
+	*x = IdentityTokenRequest{}
+	mi := &file_proto_plugin_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IdentityTokenRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IdentityTokenRequest) ProtoMessage() {}
+
+func (x *IdentityTokenRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_plugin_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IdentityTokenRequest.ProtoReflect.Descriptor instead.
+func (*IdentityTokenRequest) Descriptor() ([]byte, []int) {
+	return file_proto_plugin_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *IdentityTokenRequest) GetAudience() string {
+	if x != nil {
+		return x.Audience
+	}
+	return ""
+}
+
+type IdentityTokenResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Token         string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IdentityTokenResponse) Reset() {
+	*x = IdentityTokenResponse{}
+	mi := &file_proto_plugin_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IdentityTokenResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IdentityTokenResponse) ProtoMessage() {}
+
+func (x *IdentityTokenResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_plugin_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IdentityTokenResponse.ProtoReflect.Descriptor instead.
+func (*IdentityTokenResponse) Descriptor() ([]byte, []int) {
+	return file_proto_plugin_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *IdentityTokenResponse) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
 type ResolveRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// "host" for addresses, "srv" or "txt".
@@ -967,7 +1056,7 @@ type ResolveRequest struct {
 
 func (x *ResolveRequest) Reset() {
 	*x = ResolveRequest{}
-	mi := &file_proto_plugin_proto_msgTypes[18]
+	mi := &file_proto_plugin_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -979,7 +1068,7 @@ func (x *ResolveRequest) String() string {
 func (*ResolveRequest) ProtoMessage() {}
 
 func (x *ResolveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_plugin_proto_msgTypes[18]
+	mi := &file_proto_plugin_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -992,7 +1081,7 @@ func (x *ResolveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveRequest.ProtoReflect.Descriptor instead.
 func (*ResolveRequest) Descriptor() ([]byte, []int) {
-	return file_proto_plugin_proto_rawDescGZIP(), []int{18}
+	return file_proto_plugin_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ResolveRequest) GetKind() string {
@@ -1038,7 +1127,7 @@ type ResolveResponse struct {
 
 func (x *ResolveResponse) Reset() {
 	*x = ResolveResponse{}
-	mi := &file_proto_plugin_proto_msgTypes[19]
+	mi := &file_proto_plugin_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1050,7 +1139,7 @@ func (x *ResolveResponse) String() string {
 func (*ResolveResponse) ProtoMessage() {}
 
 func (x *ResolveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_plugin_proto_msgTypes[19]
+	mi := &file_proto_plugin_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1063,7 +1152,7 @@ func (x *ResolveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveResponse.ProtoReflect.Descriptor instead.
 func (*ResolveResponse) Descriptor() ([]byte, []int) {
-	return file_proto_plugin_proto_rawDescGZIP(), []int{19}
+	return file_proto_plugin_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ResolveResponse) GetAddresses() []string {
@@ -1106,7 +1195,7 @@ type SRVRecord struct {
 
 func (x *SRVRecord) Reset() {
 	*x = SRVRecord{}
-	mi := &file_proto_plugin_proto_msgTypes[20]
+	mi := &file_proto_plugin_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1118,7 +1207,7 @@ func (x *SRVRecord) String() string {
 func (*SRVRecord) ProtoMessage() {}
 
 func (x *SRVRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_plugin_proto_msgTypes[20]
+	mi := &file_proto_plugin_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1131,7 +1220,7 @@ func (x *SRVRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SRVRecord.ProtoReflect.Descriptor instead.
 func (*SRVRecord) Descriptor() ([]byte, []int) {
-	return file_proto_plugin_proto_rawDescGZIP(), []int{20}
+	return file_proto_plugin_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *SRVRecord) GetTarget() string {
@@ -1180,7 +1269,7 @@ type NetFrame struct {
 
 func (x *NetFrame) Reset() {
 	*x = NetFrame{}
-	mi := &file_proto_plugin_proto_msgTypes[21]
+	mi := &file_proto_plugin_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1192,7 +1281,7 @@ func (x *NetFrame) String() string {
 func (*NetFrame) ProtoMessage() {}
 
 func (x *NetFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_plugin_proto_msgTypes[21]
+	mi := &file_proto_plugin_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1205,7 +1294,7 @@ func (x *NetFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetFrame.ProtoReflect.Descriptor instead.
 func (*NetFrame) Descriptor() ([]byte, []int) {
-	return file_proto_plugin_proto_rawDescGZIP(), []int{21}
+	return file_proto_plugin_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *NetFrame) GetHost() string {
@@ -1307,7 +1396,11 @@ const file_proto_plugin_proto_rawDesc = "" +
 	"\x13identity_token_file\x18\x04 \x01(\tR\x11identityTokenFile\"4\n" +
 	"\x13TriggerEventMessage\x12\x1d\n" +
 	"\n" +
-	"event_json\x18\x01 \x01(\fR\teventJson\"n\n" +
+	"event_json\x18\x01 \x01(\fR\teventJson\"2\n" +
+	"\x14IdentityTokenRequest\x12\x1a\n" +
+	"\baudience\x18\x01 \x01(\tR\baudience\"-\n" +
+	"\x15IdentityTokenResponse\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\"n\n" +
 	"\x0eResolveRequest\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
@@ -1337,10 +1430,11 @@ const file_proto_plugin_proto_rawDesc = "" +
 	"\fExecuteQuery\x12%.marmot.plugin.v1.ExecuteQueryRequest\x1a#.marmot.plugin.v1.ExecuteQueryChunk0\x01\x12Q\n" +
 	"\bPlanTool\x12!.marmot.plugin.v1.PlanToolRequest\x1a\".marmot.plugin.v1.PlanToolResponse\x12Z\n" +
 	"\vExecuteTool\x12$.marmot.plugin.v1.ExecuteToolRequest\x1a%.marmot.plugin.v1.ExecuteToolResponse\x12^\n" +
-	"\fWatchTrigger\x12%.marmot.plugin.v1.WatchTriggerRequest\x1a%.marmot.plugin.v1.TriggerEventMessage0\x012\x9a\x01\n" +
+	"\fWatchTrigger\x12%.marmot.plugin.v1.WatchTriggerRequest\x1a%.marmot.plugin.v1.TriggerEventMessage0\x012\xfc\x01\n" +
 	"\x04Host\x12B\n" +
 	"\x04Dial\x12\x1a.marmot.plugin.v1.NetFrame\x1a\x1a.marmot.plugin.v1.NetFrame(\x010\x01\x12N\n" +
-	"\aResolve\x12 .marmot.plugin.v1.ResolveRequest\x1a!.marmot.plugin.v1.ResolveResponseB(Z&github.com/marmotdata/plugin-sdk/protob\x06proto3"
+	"\aResolve\x12 .marmot.plugin.v1.ResolveRequest\x1a!.marmot.plugin.v1.ResolveResponse\x12`\n" +
+	"\rIdentityToken\x12&.marmot.plugin.v1.IdentityTokenRequest\x1a'.marmot.plugin.v1.IdentityTokenResponseB(Z&github.com/marmotdata/plugin-sdk/protob\x06proto3"
 
 var (
 	file_proto_plugin_proto_rawDescOnce sync.Once
@@ -1354,7 +1448,7 @@ func file_proto_plugin_proto_rawDescGZIP() []byte {
 	return file_proto_plugin_proto_rawDescData
 }
 
-var file_proto_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
+var file_proto_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_proto_plugin_proto_goTypes = []any{
 	(*GetMetaRequest)(nil),          // 0: marmot.plugin.v1.GetMetaRequest
 	(*GetMetaResponse)(nil),         // 1: marmot.plugin.v1.GetMetaResponse
@@ -1374,13 +1468,15 @@ var file_proto_plugin_proto_goTypes = []any{
 	(*ExecuteToolResponse)(nil),     // 15: marmot.plugin.v1.ExecuteToolResponse
 	(*WatchTriggerRequest)(nil),     // 16: marmot.plugin.v1.WatchTriggerRequest
 	(*TriggerEventMessage)(nil),     // 17: marmot.plugin.v1.TriggerEventMessage
-	(*ResolveRequest)(nil),          // 18: marmot.plugin.v1.ResolveRequest
-	(*ResolveResponse)(nil),         // 19: marmot.plugin.v1.ResolveResponse
-	(*SRVRecord)(nil),               // 20: marmot.plugin.v1.SRVRecord
-	(*NetFrame)(nil),                // 21: marmot.plugin.v1.NetFrame
+	(*IdentityTokenRequest)(nil),    // 18: marmot.plugin.v1.IdentityTokenRequest
+	(*IdentityTokenResponse)(nil),   // 19: marmot.plugin.v1.IdentityTokenResponse
+	(*ResolveRequest)(nil),          // 20: marmot.plugin.v1.ResolveRequest
+	(*ResolveResponse)(nil),         // 21: marmot.plugin.v1.ResolveResponse
+	(*SRVRecord)(nil),               // 22: marmot.plugin.v1.SRVRecord
+	(*NetFrame)(nil),                // 23: marmot.plugin.v1.NetFrame
 }
 var file_proto_plugin_proto_depIdxs = []int32{
-	20, // 0: marmot.plugin.v1.ResolveResponse.srv:type_name -> marmot.plugin.v1.SRVRecord
+	22, // 0: marmot.plugin.v1.ResolveResponse.srv:type_name -> marmot.plugin.v1.SRVRecord
 	0,  // 1: marmot.plugin.v1.Source.GetMeta:input_type -> marmot.plugin.v1.GetMetaRequest
 	2,  // 2: marmot.plugin.v1.Source.Validate:input_type -> marmot.plugin.v1.ValidateRequest
 	4,  // 3: marmot.plugin.v1.Source.Discover:input_type -> marmot.plugin.v1.DiscoverRequest
@@ -1390,21 +1486,23 @@ var file_proto_plugin_proto_depIdxs = []int32{
 	12, // 7: marmot.plugin.v1.Source.PlanTool:input_type -> marmot.plugin.v1.PlanToolRequest
 	14, // 8: marmot.plugin.v1.Source.ExecuteTool:input_type -> marmot.plugin.v1.ExecuteToolRequest
 	16, // 9: marmot.plugin.v1.Source.WatchTrigger:input_type -> marmot.plugin.v1.WatchTriggerRequest
-	21, // 10: marmot.plugin.v1.Host.Dial:input_type -> marmot.plugin.v1.NetFrame
-	18, // 11: marmot.plugin.v1.Host.Resolve:input_type -> marmot.plugin.v1.ResolveRequest
-	1,  // 12: marmot.plugin.v1.Source.GetMeta:output_type -> marmot.plugin.v1.GetMetaResponse
-	3,  // 13: marmot.plugin.v1.Source.Validate:output_type -> marmot.plugin.v1.ValidateResponse
-	5,  // 14: marmot.plugin.v1.Source.Discover:output_type -> marmot.plugin.v1.DiscoverResponse
-	7,  // 15: marmot.plugin.v1.Source.FetchSampleData:output_type -> marmot.plugin.v1.FetchSampleDataResponse
-	9,  // 16: marmot.plugin.v1.Source.PlanQuery:output_type -> marmot.plugin.v1.PlanQueryResponse
-	11, // 17: marmot.plugin.v1.Source.ExecuteQuery:output_type -> marmot.plugin.v1.ExecuteQueryChunk
-	13, // 18: marmot.plugin.v1.Source.PlanTool:output_type -> marmot.plugin.v1.PlanToolResponse
-	15, // 19: marmot.plugin.v1.Source.ExecuteTool:output_type -> marmot.plugin.v1.ExecuteToolResponse
-	17, // 20: marmot.plugin.v1.Source.WatchTrigger:output_type -> marmot.plugin.v1.TriggerEventMessage
-	21, // 21: marmot.plugin.v1.Host.Dial:output_type -> marmot.plugin.v1.NetFrame
-	19, // 22: marmot.plugin.v1.Host.Resolve:output_type -> marmot.plugin.v1.ResolveResponse
-	12, // [12:23] is the sub-list for method output_type
-	1,  // [1:12] is the sub-list for method input_type
+	23, // 10: marmot.plugin.v1.Host.Dial:input_type -> marmot.plugin.v1.NetFrame
+	20, // 11: marmot.plugin.v1.Host.Resolve:input_type -> marmot.plugin.v1.ResolveRequest
+	18, // 12: marmot.plugin.v1.Host.IdentityToken:input_type -> marmot.plugin.v1.IdentityTokenRequest
+	1,  // 13: marmot.plugin.v1.Source.GetMeta:output_type -> marmot.plugin.v1.GetMetaResponse
+	3,  // 14: marmot.plugin.v1.Source.Validate:output_type -> marmot.plugin.v1.ValidateResponse
+	5,  // 15: marmot.plugin.v1.Source.Discover:output_type -> marmot.plugin.v1.DiscoverResponse
+	7,  // 16: marmot.plugin.v1.Source.FetchSampleData:output_type -> marmot.plugin.v1.FetchSampleDataResponse
+	9,  // 17: marmot.plugin.v1.Source.PlanQuery:output_type -> marmot.plugin.v1.PlanQueryResponse
+	11, // 18: marmot.plugin.v1.Source.ExecuteQuery:output_type -> marmot.plugin.v1.ExecuteQueryChunk
+	13, // 19: marmot.plugin.v1.Source.PlanTool:output_type -> marmot.plugin.v1.PlanToolResponse
+	15, // 20: marmot.plugin.v1.Source.ExecuteTool:output_type -> marmot.plugin.v1.ExecuteToolResponse
+	17, // 21: marmot.plugin.v1.Source.WatchTrigger:output_type -> marmot.plugin.v1.TriggerEventMessage
+	23, // 22: marmot.plugin.v1.Host.Dial:output_type -> marmot.plugin.v1.NetFrame
+	21, // 23: marmot.plugin.v1.Host.Resolve:output_type -> marmot.plugin.v1.ResolveResponse
+	19, // 24: marmot.plugin.v1.Host.IdentityToken:output_type -> marmot.plugin.v1.IdentityTokenResponse
+	13, // [13:25] is the sub-list for method output_type
+	1,  // [1:13] is the sub-list for method input_type
 	1,  // [1:1] is the sub-list for extension type_name
 	1,  // [1:1] is the sub-list for extension extendee
 	0,  // [0:1] is the sub-list for field type_name
@@ -1421,7 +1519,7 @@ func file_proto_plugin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_plugin_proto_rawDesc), len(file_proto_plugin_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   22,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

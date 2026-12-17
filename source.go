@@ -119,6 +119,9 @@ type Meta struct {
 // HostCapabilityBrokeredNet is the Meta.HostCapabilities entry of a plugin that can reach the network through the host; see Dialer.
 const HostCapabilityBrokeredNet = "brokered-net"
 
+// HostCapabilityIdentity is the Meta.HostCapabilities entry of a plugin that can ask the host for Marmot's identity token while it runs without network access of its own; see IdentityHandler.
+const HostCapabilityIdentity = "identity"
+
 // HasHostCapability reports whether the plugin can use the named host service.
 func (m *Meta) HasHostCapability(name string) bool {
 	return slices.Contains(m.HostCapabilities, name)

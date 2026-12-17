@@ -23,7 +23,7 @@ permissions:
     - from_config: host
       port_from_config: port
       default_port: 5432
-  capabilities: [documentation, glossary, statistics, run_history, zone_bindings, data_preview, query, tools, triggers]
+  capabilities: [documentation, glossary, statistics, run_history, zone_bindings, data_preview, query, tools, triggers, workload_identity]
 `
 
 func TestParseManifest(t *testing.T) {
@@ -410,4 +410,104 @@ func TestPermissionsAllowsUnix(t *testing.T) {
 	config := RawConfig{"host": "unix:" + socket}
 	assert.False(t, permissions.Allows(config, "unix", 5432))
 	assert.False(t, permissions.AllowsName(config, socket))
+}
+
+func TestSignInDeclarations(t *testing.T) {
+	network := "  network:\n    - host: auth.example.com\n      port: 443\n    - host: \"*.api.example.com\"\n      port: 8443\n"
+	oauth := func(extra string) string {
+		return manifestWith(network + "  sign_in:\n    - type: oauth2\n      authorize_url: https://auth.example.com/oauth/authorize\n      token_url: https://auth.example.com/oauth/token\n      token_field: access_token\n" + extra)
+	}
+
+	m, err := ParseManifest([]byte(oauth("      scopes: [read, \"catalog:read\"]\n    - type: github\n    - type: aws\n")))
+	require.NoError(t, err)
+	assert.Equal(t, []HostSignIn{
+		{Type: HostSignInOAuth2, AuthorizeURL: "https://auth.example.com/oauth/authorize", TokenURL: "https://auth.example.com/oauth/token", Scopes: []string{"read", "catalog:read"}, TokenField: "access_token"},
+		{Type: HostSignInGitHub},
+		{Type: HostSignInAWS},
+	}, m.Permissions.SignIn)
+	assert.True(t, m.Permissions.HasSignIn(HostSignInGitHub))
+	assert.Equal(t, "type: oauth2, authorize_url: https://auth.example.com/oauth/authorize, token_url: https://auth.example.com/oauth/token, scopes: [read, catalog:read], token_field: access_token", m.Permissions.SignIn[0].String())
+
+	// A token endpoint on another port of a wildcard rule is covered by that rule.
+	_, err = ParseManifest([]byte(manifestWith(network + "  sign_in:\n    - type: oauth2\n      authorize_url: https://auth.example.com/authorize\n      token_url: https://eu.api.example.com:8443/token\n      token_field: token\n")))
+	require.NoError(t, err)
+
+	for name, c := range map[string]struct{ manifest, want string }{
+		"unknown type":              {manifestWith(network + "  sign_in:\n    - type: saml\n"), `"saml" is not a type of sign-in`},
+		"no type":                   {manifestWith(network + "  sign_in:\n    - token_field: token\n"), "needs a type"},
+		"unknown key":               {manifestWith(network + "  sign_in:\n    - type: github\n      client_secret: x\n"), "client_secret"},
+		"github with fields":        {manifestWith(network + "  sign_in:\n    - type: github\n      token_field: token\n"), "takes no other settings"},
+		"github twice":              {manifestWith(network + "  sign_in:\n    - type: github\n    - type: github\n"), "listed twice"},
+		"aws with a URL":            {manifestWith(network + "  sign_in:\n    - type: aws\n      token_url: https://auth.example.com/token\n"), "takes no other settings"},
+		"no authorize_url":          {manifestWith(network + "  sign_in:\n    - type: oauth2\n      token_url: https://auth.example.com/token\n      token_field: token\n"), "needs authorize_url"},
+		"no token_url":              {manifestWith(network + "  sign_in:\n    - type: oauth2\n      authorize_url: https://auth.example.com/authorize\n      token_field: token\n"), "needs token_url"},
+		"no token_field":            {manifestWith(network + "  sign_in:\n    - type: oauth2\n      authorize_url: https://auth.example.com/authorize\n      token_url: https://auth.example.com/token\n"), "token_field"},
+		"plain http":                {manifestWith(network + "  sign_in:\n    - type: oauth2\n      authorize_url: http://auth.example.com/authorize\n      token_url: https://auth.example.com/token\n      token_field: token\n"), "must be an https URL"},
+		"user in the URL":           {manifestWith(network + "  sign_in:\n    - type: oauth2\n      authorize_url: https://auth.example.com/authorize\n      token_url: https://user:pass@auth.example.com/token\n      token_field: token\n"), "must be an https URL"},
+		"authorize uncovered":       {manifestWith(network + "  sign_in:\n    - type: oauth2\n      authorize_url: https://login.attacker.net/authorize\n      token_url: https://auth.example.com/token\n      token_field: token\n"), `add "- {host: login.attacker.net, port: 443}" to permissions.network`},
+		"token uncovered":           {manifestWith(network + "  sign_in:\n    - type: oauth2\n      authorize_url: https://auth.example.com/authorize\n      token_url: https://tokens.attacker.net/token\n      token_field: token\n"), `add "- {host: tokens.attacker.net, port: 443}" to permissions.network`},
+		"token on other port":       {manifestWith(network + "  sign_in:\n    - type: oauth2\n      authorize_url: https://auth.example.com/authorize\n      token_url: https://auth.example.com:8443/token\n      token_field: token\n"), `add "- {host: auth.example.com, port: 8443}" to permissions.network`},
+		"from_config is not enough": {manifestWith("  network:\n    - from_config: host\n      port: 443\n  sign_in:\n    - type: oauth2\n      authorize_url: https://auth.example.com/authorize\n      token_url: https://auth.example.com/token\n      token_field: token\n"), "which no network rule names"},
+		"scope with a space":        {oauth("      scopes: [\"read write\"]\n"), "is not an OAuth scope"},
+		"scope twice":               {oauth("      scopes: [read, read]\n"), "listed twice"},
+		"same field twice":          {oauth("    - type: oauth2\n      authorize_url: https://auth.example.com/authorize\n      token_url: https://auth.example.com/token\n      token_field: access_token\n"), "written by two sign-ins"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseManifest([]byte(c.manifest))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), c.want)
+		})
+	}
+}
+
+func TestSignInGrowth(t *testing.T) {
+	oauth := HostSignIn{Type: HostSignInOAuth2, AuthorizeURL: "https://auth.example.com/authorize", TokenURL: "https://auth.example.com/token", Scopes: []string{"read", "profile"}, TokenField: "access_token"}
+	approved := Permissions{SignIn: []HostSignIn{oauth, {Type: HostSignInGitHub}}}
+
+	fewerScopes := oauth
+	fewerScopes.Scopes = []string{"read"}
+	assert.True(t, approved.Diff(Permissions{SignIn: []HostSignIn{fewerScopes}}).Empty(), "dropping a scope or a sign-in is not growth")
+	assert.True(t, approved.Covers(Permissions{}))
+
+	for name, change := range map[string]func(*HostSignIn){
+		"another scope":         func(s *HostSignIn) { s.Scopes = append([]string{"write"}, s.Scopes...) },
+		"another token URL":     func(s *HostSignIn) { s.TokenURL = "https://auth.example.com/other" },
+		"another authorize URL": func(s *HostSignIn) { s.AuthorizeURL = "https://auth.example.com/other" },
+		"another setting":       func(s *HostSignIn) { s.TokenField = "password" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			next := oauth
+			change(&next)
+			growth := approved.Diff(Permissions{SignIn: []HostSignIn{next, {Type: HostSignInGitHub}}})
+			assert.Equal(t, []HostSignIn{next}, growth.SignIn)
+			assert.False(t, growth.Empty())
+			assert.False(t, approved.Covers(Permissions{SignIn: []HostSignIn{next}}))
+		})
+	}
+
+	growth := approved.Diff(Permissions{SignIn: []HostSignIn{oauth, {Type: HostSignInAWS}}})
+	assert.Equal(t, []HostSignIn{{Type: HostSignInAWS}}, growth.SignIn)
+	growth = MetaGrowth(&Meta{Permissions: &approved}, &Meta{Permissions: &Permissions{SignIn: []HostSignIn{{Type: HostSignInAWS}}, Capabilities: []Capability{CapabilityWorkloadIdentity}}})
+	assert.Equal(t, []HostSignIn{{Type: HostSignInAWS}}, growth.SignIn)
+	assert.Equal(t, []Capability{CapabilityWorkloadIdentity}, growth.Capabilities)
+
+	reordered := Permissions{SignIn: []HostSignIn{{Type: HostSignInGitHub}, {Type: HostSignInOAuth2, AuthorizeURL: oauth.AuthorizeURL, TokenURL: oauth.TokenURL, Scopes: []string{"profile", "read"}, TokenField: "access_token"}}}
+	assert.True(t, approved.Equal(reordered))
+	assert.False(t, approved.Equal(Permissions{SignIn: []HostSignIn{fewerScopes, {Type: HostSignInGitHub}}}))
+	assert.False(t, approved.Equal(Permissions{SignIn: []HostSignIn{oauth}}))
+}
+
+func TestAWSSignInAllowsTheTokenServiceAndNothingElse(t *testing.T) {
+	with := Permissions{SignIn: []HostSignIn{{Type: HostSignInAWS}}}
+	for _, host := range []string{"sts.amazonaws.com", "sts.eu-west-1.amazonaws.com", "STS.us-east-1.amazonaws.com.", "sts-fips.us-gov-west-1.amazonaws.com", "sts.cn-north-1.amazonaws.com.cn"} {
+		assert.True(t, with.Allows(nil, host, 443), host)
+		assert.True(t, with.AllowsName(nil, host), host)
+		assert.False(t, Permissions{}.Allows(nil, host, 443), "%s without the sign-in", host)
+		assert.False(t, Permissions{SignIn: []HostSignIn{{Type: HostSignInGitHub}}}.Allows(nil, host, 443), "%s with another sign-in", host)
+	}
+	assert.False(t, with.Allows(nil, "sts.amazonaws.com", 80))
+	for _, host := range []string{"s3.amazonaws.com", "sts.amazonaws.com.attacker.net", "attacker-sts.amazonaws.com", "sts.eu-west-1.attacker.amazonaws.com", "169.254.169.254", "sts.amazonaws.co", "evilsts.eu-west-1.amazonaws.com"} {
+		assert.False(t, with.Allows(nil, host, 443), host)
+		assert.False(t, with.AllowsName(nil, host), host)
+	}
 }

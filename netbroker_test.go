@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -150,6 +152,24 @@ func TestBrokeredAWSCredentials(t *testing.T) {
 	// A second role on top of the plugin's own keys stays available.
 	_, err = (&AWSConfig{Credentials: AWSCredentials{ID: "AKIAEXAMPLE", Secret: "secret", Region: "eu-west-1", ThenAssume: &AWSAssumeRole{RoleARN: "arn:aws:iam::123456789012:role/reader"}}}).NewAWSConfig(ctx)
 	require.NoError(t, err)
+
+	// A role assumed with Marmot's identity works on a call that carries the token the host minted, and its requests leave through the host too.
+	tokenFile := t.TempDir() + "/token"
+	require.NoError(t, os.WriteFile(tokenFile, []byte("jwt"), 0o600))
+	cfg, err = (&AWSConfig{Credentials: AWSCredentials{RoleARN: "arn:aws:iam::123456789012:role/marmot", Region: "eu-west-1"}}).NewAWSConfig(WithIdentityTokenFile(ctx, tokenFile))
+	require.NoError(t, err)
+	require.NotNil(t, cfg.Credentials)
+	_, isHTTP = cfg.HTTPClient.(*http.Client)
+	assert.True(t, isHTTP)
+
+	// A profile is read from the files the plugin was given, never from a home directory or the environment.
+	credentialsFile := t.TempDir() + "/credentials"
+	require.NoError(t, os.WriteFile(credentialsFile, []byte("[warehouse]\naws_access_key_id = AKIAFROMFILE\naws_secret_access_key = from-file\n"), 0o600))
+	cfg, err = (&AWSConfig{Credentials: AWSCredentials{Profile: "warehouse", Region: "eu-west-1", SharedCredentialsFiles: []string{credentialsFile}}}).NewAWSConfig(ctx)
+	require.NoError(t, err)
+	got, err = cfg.Credentials.Retrieve(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "AKIAFROMFILE", got.AccessKeyID)
 }
 
 func TestBrokeredGCPCredentials(t *testing.T) {
@@ -158,19 +178,26 @@ func TestBrokeredGCPCredentials(t *testing.T) {
 	keyFile := t.TempDir() + "/key.json"
 	require.NoError(t, os.WriteFile(keyFile, []byte(`{"type":"service_account"}`), 0o600))
 
+	federated := GCPCredentials{WorkloadIdentityProvider: "projects/123456789012/locations/global/workloadIdentityPools/marmot/providers/marmot"}
 	refused := map[string]GCPCredentials{
-		"application default credentials": {},
-		"workload identity":               {WorkloadIdentityProvider: "projects/123456789012/locations/global/workloadIdentityPools/marmot/providers/marmot"},
+		"application default credentials":   {},
+		"workload identity without a token": federated,
 	}
 	for name, credentials := range refused {
 		t.Run(name, func(t *testing.T) {
-			_, err := credentials.TokenSource(WithIdentityTokenFile(ctx, keyFile))
+			_, err := credentials.TokenSource(ctx)
 			require.ErrorIs(t, err, ErrAmbientCredentials)
 		})
 	}
+	// Application Default Credentials stay refused on a call that carries a token, and federation works on one.
+	_, err := (&GCPCredentials{}).TokenSource(WithIdentityTokenFile(ctx, keyFile))
+	require.ErrorIs(t, err, ErrAmbientCredentials)
+	source, err := federated.TokenSource(WithIdentityTokenFile(ctx, keyFile))
+	require.NoError(t, err)
+	require.NotNil(t, source)
 
 	// A key file is the plugin's own configuration: it is read, and one the plugin cannot read fails with what to do about it.
-	_, err := (&GCPCredentials{CredentialsFile: keyFile}).TokenSource(ctx)
+	_, err = (&GCPCredentials{CredentialsFile: keyFile}).TokenSource(ctx)
 	if err != nil {
 		assert.NotErrorIs(t, err, ErrAmbientCredentials)
 	}
@@ -189,26 +216,61 @@ func TestBrokeredGCPCredentials(t *testing.T) {
 func TestBrokeredAzureCredentials(t *testing.T) {
 	brokered(t)
 	ctx := context.Background()
-	for name, credentials := range map[string]AzureCredentials{
-		"use_default":     {UseDefault: true},
-		"nothing set":     {},
-		"federated":       {TenantID: "11111111-2222-3333-4444-555555555555", ClientID: "66666666-7777-8888-9999-000000000000"},
-		"tenant id alone": {TenantID: "11111111-2222-3333-4444-555555555555"},
-	} {
+	federated := AzureCredentials{TenantID: "11111111-2222-3333-4444-555555555555", ClientID: "66666666-7777-8888-9999-000000000000"}
+	tokenFile := t.TempDir() + "/token"
+	require.NoError(t, os.WriteFile(tokenFile, []byte("jwt"), 0o600))
+
+	// The server's own credential is refused whether or not the call carries a token, and federation is refused on a call that carries none.
+	for name, credentials := range map[string]AzureCredentials{"use_default": {UseDefault: true}, "nothing set": {}} {
 		t.Run(name, func(t *testing.T) {
-			_, err := credentials.Credential(WithIdentityTokenFile(ctx, "/nonexistent/token"))
+			_, err := credentials.Credential(WithIdentityTokenFile(ctx, tokenFile))
 			require.ErrorIs(t, err, ErrAmbientCredentials)
 		})
 	}
+	_, err := federated.Credential(ctx)
+	require.ErrorIs(t, err, ErrAmbientCredentials)
+
+	credential, err := federated.Credential(WithIdentityTokenFile(ctx, tokenFile))
+	require.NoError(t, err)
+	require.NotNil(t, credential)
 }
 
-func TestBrokeredFederationHelpersAreRefused(t *testing.T) {
+// fakeHost stands for the host's service in a plugin process under test.
+type fakeHost struct {
+	proto.HostClient
+	asked []string
+	token func(audience string) (string, error)
+}
+
+func (f *fakeHost) IdentityToken(_ context.Context, req *proto.IdentityTokenRequest, _ ...grpc.CallOption) (*proto.IdentityTokenResponse, error) {
+	f.asked = append(f.asked, req.GetAudience())
+	token, err := f.token(req.GetAudience())
+	if err != nil {
+		return nil, err
+	}
+	return &proto.IdentityTokenResponse{Token: token}, nil
+}
+
+// brokeredWithHost puts the process in brokered mode with host answering its requests and declared as the capabilities of its manifest.
+func brokeredWithHost(t *testing.T, host *fakeHost, declared ...Capability) {
+	t.Helper()
 	brokered(t)
-	tokenFile := t.TempDir() + "/token"
-	require.NoError(t, os.WriteFile(tokenFile, []byte("token"), 0o600))
-	ctx := WithIdentityTokenFile(context.Background(), tokenFile)
+	hostLink.mu.Lock()
+	hostLink.client = host
+	hostLink.mu.Unlock()
+	setServedPermissions(&Permissions{Capabilities: declared})
+	t.Cleanup(func() {
+		setBroker(nil)
+		setServedPermissions(nil)
+	})
+}
+
+func TestBrokeredFederationHelpersNeedTheHostsToken(t *testing.T) {
+	brokered(t)
+	ctx := context.Background()
 	const audience = "https://warehouse.example.com"
 
+	// A call that carries no token gets none from anywhere else.
 	_, err := IdentityToken(ctx)
 	require.ErrorIs(t, err, ErrAmbientCredentials)
 	_, err = IdentityBearerTransport(ctx, audience, nil)
@@ -220,31 +282,143 @@ func TestBrokeredFederationHelpersAreRefused(t *testing.T) {
 	_, err = IdentityTokenExchange(ctx, TokenExchangeConfig{Audience: audience, TokenURL: audience + "/oauth/token"})
 	require.ErrorIs(t, err, ErrAmbientCredentials)
 
-	// The SDK's server refuses the call before the plugin's code runs, whether the host sent a token file or the config only asks for one.
-	_, err = withIdentity(context.Background(), RawConfig{}, tokenFile)
+	// The SDK's server never accepts a token file from the host, which names a path outside the sandbox, and a config that asks for Marmot's identity is refused unless the manifest declares it.
+	tokenFile := t.TempDir() + "/token"
+	require.NoError(t, os.WriteFile(tokenFile, []byte("token"), 0o600))
+	_, err = withIdentity(ctx, RawConfig{}, tokenFile)
 	require.ErrorIs(t, err, ErrAmbientCredentials)
-	_, err = withIdentity(context.Background(), RawConfig{"audience": audience}, "")
+	_, err = withIdentity(ctx, RawConfig{"audience": audience}, "")
 	require.ErrorIs(t, err, ErrAmbientCredentials)
-	_, err = withIdentity(context.Background(), RawConfig{}, "")
+	assert.Contains(t, err.Error(), `add "workload_identity" to permissions.capabilities`)
+	_, err = withIdentity(ctx, RawConfig{}, "")
 	require.NoError(t, err)
 }
 
-func TestHostRefusesToMintForABrokeredPlugin(t *testing.T) {
+func TestBrokeredIdentityComesFromTheHost(t *testing.T) {
+	const audience = "https://warehouse.example.com"
+	host := &fakeHost{token: func(string) (string, error) { return "host-token", nil }}
+	brokeredWithHost(t, host, CapabilityWorkloadIdentity)
+
+	// Not declared by another manifest: nothing is asked of the host.
+	setServedPermissions(&Permissions{Capabilities: []Capability{CapabilityQuery}})
+	_, err := withIdentity(context.Background(), RawConfig{"audience": audience}, "")
+	require.ErrorIs(t, err, ErrAmbientCredentials)
+	assert.Empty(t, host.asked)
+	setServedPermissions(&Permissions{Capabilities: []Capability{CapabilityWorkloadIdentity}})
+
+	callCtx, endCall := context.WithCancel(context.Background())
+	ctx, err := withIdentity(callCtx, RawConfig{"audience": audience}, "")
+	require.NoError(t, err)
+	assert.Equal(t, []string{audience}, host.asked, "the token is asked for the audience of the config and nothing else")
+	file, ok := IdentityTokenFile(ctx)
+	require.True(t, ok)
+	token, err := IdentityToken(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "host-token", token)
+
+	// The helpers present it exactly as they do outside a sandbox, and keep refusing any other server.
+	var got string
+	transport, err := IdentityBearerTransport(ctx, audience, roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		got = req.Header.Get("Authorization")
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	}))
+	require.NoError(t, err)
+	req, _ := http.NewRequest(http.MethodGet, audience+"/api", nil)
+	_, err = transport.RoundTrip(req)
+	require.NoError(t, err)
+	assert.Equal(t, "Bearer host-token", got)
+	elsewhere, _ := http.NewRequest(http.MethodGet, "https://attacker.example.net/api", nil)
+	_, err = transport.RoundTrip(elsewhere)
+	require.ErrorIs(t, err, ErrIdentityTargetMismatch)
+	_, err = IdentityTokenExchange(ctx, TokenExchangeConfig{Audience: audience, TokenURL: "https://attacker.example.net/oauth/token"})
+	require.ErrorIs(t, err, ErrIdentityTargetMismatch)
+
+	// Without a base transport the requests go through the host, never the plugin's own network.
+	defaulted, err := IdentityBearerTransport(ctx, audience, nil)
+	require.NoError(t, err)
+	base, isHTTP := defaulted.(*identityTransport).base.(*http.Transport)
+	require.True(t, isHTTP)
+	assert.Nil(t, base.Proxy)
+
+	// The token goes when the call ends.
+	endCall()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(file)
+		return os.IsNotExist(err)
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestBrokeredIdentityRefusalsReachThePlugin(t *testing.T) {
+	const audience = "https://warehouse.example.com"
+	host := &fakeHost{token: func(string) (string, error) {
+		return "", status.Error(codes.PermissionDenied, "refused to mint an identity token for https://warehouse.example.com: no network rule covers it")
+	}}
+	brokeredWithHost(t, host, CapabilityWorkloadIdentity)
+	_, err := withIdentity(context.Background(), RawConfig{"audience": audience}, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no network rule covers it")
+
+	// A host built before the service existed answers Unimplemented, which reads as what to do.
+	host.token = func(string) (string, error) {
+		return "", status.Error(codes.Unimplemented, "unknown method IdentityToken")
+	}
+	_, err = withIdentity(context.Background(), RawConfig{"audience": audience}, "")
+	require.ErrorIs(t, err, ErrAmbientCredentials)
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestHostServesIdentityTokensOnlyThroughItsHandler(t *testing.T) {
+	ctx := context.Background()
+	_, err := (&hostServer{}).IdentityToken(ctx, &proto.IdentityTokenRequest{Audience: "https://warehouse.example.com"})
+	assert.Equal(t, codes.Unimplemented, status.Code(err))
+
+	var asked []string
+	server := &hostServer{identity: func(_ context.Context, audience string) (string, error) {
+		asked = append(asked, audience)
+		if audience != "https://warehouse.example.com" {
+			return "", status.Error(codes.PermissionDenied, "not the audience of this pipeline")
+		}
+		return "minted", nil
+	}}
+	resp, err := server.IdentityToken(ctx, &proto.IdentityTokenRequest{Audience: "https://warehouse.example.com"})
+	require.NoError(t, err)
+	assert.Equal(t, "minted", resp.GetToken())
+	_, err = server.IdentityToken(ctx, &proto.IdentityTokenRequest{Audience: "https://attacker.example.net"})
+	assert.Equal(t, codes.PermissionDenied, status.Code(err))
+	_, err = server.IdentityToken(ctx, &proto.IdentityTokenRequest{})
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	_, err = server.IdentityToken(ctx, &proto.IdentityTokenRequest{Audience: strings.Repeat("a", maxAudienceSize+1)})
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	assert.Len(t, asked, 2)
+}
+
+func TestHostMintsNothingItselfForABrokeredPlugin(t *testing.T) {
 	minted := false
 	ctx := WithIdentityMinter(context.Background(), func(context.Context, string) (string, error) {
 		minted = true
 		return "token", nil
 	})
-	client := &grpcClient{brokered: true}
+	federated := RawConfig{"audience": "https://warehouse.example.com"}
 
-	_, _, err := client.identityFor(ctx, RawConfig{"audience": "https://warehouse.example.com"})
+	// Without an identity handler a config that signs in with Marmot's identity is refused before the plugin runs.
+	_, _, err := (&grpcClient{brokered: true}).identityFor(ctx, federated)
 	require.ErrorIs(t, err, ErrAmbientCredentials)
-	assert.False(t, minted)
 
-	path, stop, err := client.identityFor(ctx, RawConfig{})
+	// With one the plugin asks for its token itself: no file is made on the host and the context's minter is never used.
+	for _, config := range []RawConfig{federated, {}} {
+		path, stop, err := (&grpcClient{brokered: true, identity: true}).identityFor(ctx, config)
+		require.NoError(t, err)
+		assert.Empty(t, path)
+		require.NoError(t, stop())
+	}
+	path, stop, err := (&grpcClient{brokered: true}).identityFor(ctx, RawConfig{})
 	require.NoError(t, err)
 	assert.Empty(t, path)
 	require.NoError(t, stop())
+	assert.False(t, minted)
 }
 
 func TestConnDeadline(t *testing.T) {

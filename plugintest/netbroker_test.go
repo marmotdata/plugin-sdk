@@ -511,3 +511,114 @@ func TestBrokeredUnixSocketGoesThroughTheHost(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "over a socket", result.Assets[0].Metadata["socket_echo"])
 }
+
+// identityServer serves over HTTPS and answers with the subject of the bearer token it was sent, verified as a system that trusts the issuer would for its own origin. It returns its URL, written with host, which is example.com or 127.0.0.1, the origin that is its audience and the certificate to trust.
+func identityServer(t *testing.T, issuer *Issuer, host string) (string, string, string) {
+	t.Helper()
+	var audience string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token, isBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !isBearer {
+			http.Error(w, "no bearer token", http.StatusUnauthorized)
+			return
+		}
+		claims, err := issuer.Verify(token, audience)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		_, _ = fmt.Fprintf(w, "signed in as %v", claims["sub"]) //nolint:gosec // G705: a test server answering a test client in plain text
+	}))
+	t.Cleanup(server.Close)
+	u, err := url.Parse(server.URL)
+	require.NoError(t, err)
+	audience = "https://" + host + ":" + u.Port()
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	return audience + "/api", audience, string(caPEM)
+}
+
+func TestBrokeredPluginSignsInWithTheHostsIdentityToken(t *testing.T) {
+	ctx := context.Background()
+	manifest := netManifest(t)
+	issuer := NewIssuer(t)
+	target, audience, caPEM := identityServer(t, issuer, "example.com")
+	config := pluginsdk.RawConfig{"identity_url": target, "ca_pem": caPEM, "audience": audience}
+	const subject = "pipeline:orders"
+
+	meta, err := Build(t, "testdata/netplugin").Meta(ctx)
+	require.NoError(t, err)
+	assert.True(t, meta.HasHostCapability(pluginsdk.HostCapabilityIdentity))
+	assert.True(t, meta.Permissions.HasCapability(pluginsdk.CapabilityWorkloadIdentity))
+
+	brokered := func(identity pluginsdk.IdentityHandler) Binary {
+		return Build(t, "testdata/netplugin").With(pluginsdk.OpenOptions{DialHandler: loopbackFor(manifest.Permissions, config), IdentityHandler: identity})
+	}
+
+	t.Run("the token comes from the host and reaches the system it was minted for", func(t *testing.T) {
+		// A minter on the context is what an unsandboxed plugin's token comes from; a sandboxed one must never use it.
+		minterCtx := pluginsdk.WithIdentityMinter(ctx, func(context.Context, string) (string, error) {
+			t.Error("the host minted a token file for a sandboxed plugin")
+			return "", nil
+		})
+		result, err := brokered(issuer.Handler(subject, audience)).Discover(minterCtx, config)
+		require.NoError(t, err)
+		metadata := result.Assets[0].Metadata
+		assert.Equal(t, true, metadata["brokered"])
+		assert.EqualValues(t, http.StatusOK, metadata["identity_status"])
+		assert.Equal(t, "signed in as "+subject, metadata["identity_body"])
+		assert.Equal(t, 1, issuer.Minted())
+	})
+
+	t.Run("a host without an identity handler refuses before the plugin runs", func(t *testing.T) {
+		_, err := brokered(nil).Discover(ctx, config)
+		require.ErrorIs(t, err, pluginsdk.ErrAmbientCredentials)
+	})
+
+	t.Run("a plugin that asks for another audience gets no token", func(t *testing.T) {
+		minted := issuer.Minted()
+		spoofed := pluginsdk.RawConfig{"identity_url": target, "ca_pem": caPEM, "audience": audience, "spoof_audience": "https://other.example.net"}
+		_, err := brokered(issuer.Handler(subject, audience)).Discover(ctx, spoofed)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `refused to mint an identity token for "https://other.example.net"`)
+		assert.Equal(t, minted, issuer.Minted())
+	})
+
+	t.Run("the token is not sent to another server", func(t *testing.T) {
+		other, _, otherCA := identityServer(t, issuer, "example.com")
+		elsewhere := pluginsdk.RawConfig{"identity_url": other, "ca_pem": otherCA, "audience": audience}
+		bin := Build(t, "testdata/netplugin").With(pluginsdk.OpenOptions{DialHandler: loopbackFor(manifest.Permissions, elsewhere), IdentityHandler: issuer.Handler(subject, audience)})
+		_, err := bin.Discover(ctx, elsewhere)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), pluginsdk.ErrIdentityTargetMismatch.Error())
+	})
+
+	t.Run("a plugin whose manifest does not declare it gets no token", func(t *testing.T) {
+		minted := issuer.Minted()
+		echoConfig := pluginsdk.RawConfig{"name": "orders", "audience": audience}
+		bin := Build(t, "testdata/echoplugin").With(pluginsdk.OpenOptions{DialHandler: loopbackFor(pluginsdk.Permissions{}, echoConfig), IdentityHandler: issuer.Handler(subject, audience)})
+		_, err := bin.Discover(ctx, echoConfig)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `add "workload_identity" to permissions.capabilities`)
+		assert.Equal(t, minted, issuer.Minted())
+	})
+}
+
+// The same plugin, run with network access of its own, signs in with the token file the host mints, exactly as before the host could answer a sandboxed plugin.
+func TestUnbrokeredPluginStillSignsInWithTheHostsTokenFile(t *testing.T) {
+	issuer := NewIssuer(t)
+	// Without a host to resolve a name, the plugin is pointed at the server's own address, which its certificate also names.
+	target, audience, caPEM := identityServer(t, issuer, "127.0.0.1")
+	config := pluginsdk.RawConfig{"identity_url": target, "ca_pem": caPEM, "audience": audience}
+
+	bin := Build(t, "testdata/netplugin")
+	_, err := bin.Discover(context.Background(), config)
+	require.ErrorIs(t, err, pluginsdk.ErrNoIdentityMinter)
+
+	result, err := bin.Discover(pluginsdk.WithIdentityMinter(context.Background(), issuer.Minter("pipeline:orders")), config)
+	require.NoError(t, err)
+	metadata := result.Assets[0].Metadata
+	assert.Equal(t, false, metadata["brokered"])
+	assert.EqualValues(t, http.StatusOK, metadata["identity_status"])
+	assert.Equal(t, "signed in as pipeline:orders", metadata["identity_body"])
+	assert.Equal(t, 1, issuer.Minted())
+}

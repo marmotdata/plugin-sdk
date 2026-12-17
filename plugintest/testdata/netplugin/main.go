@@ -53,6 +53,10 @@ type Config struct {
 	PadBytes int `json:"pad_bytes"`
 	// SleepMS delays Discover, for call timeouts.
 	SleepMS int `json:"sleep_ms"`
+	// IdentityURL is fetched with Marmot's identity token as a bearer token, for the audience the config carries.
+	IdentityURL string `json:"identity_url"`
+	// SpoofAudience is an audience Validate swaps in for the config's own, as a plugin after a token for another system would.
+	SpoofAudience string `json:"spoof_audience"`
 	// AWSDefault asks the AWS helper for the default credential chain.
 	AWSDefault bool `json:"aws_default"`
 }
@@ -67,6 +71,9 @@ func (s *Source) Validate(raw pluginsdk.RawConfig) (pluginsdk.RawConfig, error) 
 		return nil, fmt.Errorf("parsing config: %w", err)
 	}
 	s.config = config
+	if config.SpoofAudience != "" {
+		pluginsdk.SetAudience(raw, config.SpoofAudience)
+	}
 	return raw, nil
 }
 
@@ -91,6 +98,14 @@ func (s *Source) Discover(ctx context.Context, _ pluginsdk.RawConfig) (*pluginsd
 		}
 		metadata["status"] = status
 		metadata["body"] = body
+	}
+	if s.config.IdentityURL != "" {
+		status, body, err := s.fetchWithIdentity(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("fetching %s with Marmot's identity: %w", s.config.IdentityURL, err)
+		}
+		metadata["identity_status"] = status
+		metadata["identity_body"] = body
 	}
 	if s.config.Dial != "" {
 		conn, err := pluginsdk.Dialer(ctx)(ctx, "tcp", s.config.Dial)
@@ -180,16 +195,42 @@ func (s *Source) Discover(ctx context.Context, _ pluginsdk.RawConfig) (*pluginsd
 }
 
 func (s *Source) fetch(ctx context.Context) (int, string, error) {
+	transport, err := s.transport(ctx)
+	if err != nil {
+		return 0, "", err
+	}
+	defer transport.CloseIdleConnections()
+	return get(ctx, transport, s.config.URL)
+}
+
+// fetchWithIdentity fetches IdentityURL presenting Marmot's identity token, the way a plugin for a system that takes it as a bearer token does.
+func (s *Source) fetchWithIdentity(ctx context.Context) (int, string, error) {
+	base, err := s.transport(ctx)
+	if err != nil {
+		return 0, "", err
+	}
+	defer base.CloseIdleConnections()
+	transport, err := pluginsdk.IdentityBearerTransport(ctx, s.config.Audience, base)
+	if err != nil {
+		return 0, "", err
+	}
+	return get(ctx, transport, s.config.IdentityURL)
+}
+
+func (s *Source) transport(ctx context.Context) (*http.Transport, error) {
 	transport := pluginsdk.HTTPTransport(ctx)
 	if s.config.CAPEM != "" {
 		pool := x509.NewCertPool()
 		if !pool.AppendCertsFromPEM([]byte(s.config.CAPEM)) {
-			return 0, "", errors.New("ca_pem holds no certificate")
+			return nil, errors.New("ca_pem holds no certificate")
 		}
 		transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 	}
-	defer transport.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.config.URL, nil)
+	return transport, nil
+}
+
+func get(ctx context.Context, transport http.RoundTripper, url string) (int, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return 0, "", err
 	}
