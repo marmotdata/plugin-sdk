@@ -38,6 +38,20 @@ Applies to `README.md`, `CONTRIBUTING.md` and agent guidance.
 | R-WRITE-6 | No em dash | House style | `make verify-prose` (Vale `Marmot.R-WRITE-6`, error) |
 | R-WRITE-7 | No Oxford comma | House style | `make verify-prose` (Vale `Marmot.R-WRITE-7`, warning) |
 | R-WRITE-8 | British English spelling in prose; identifiers stay as the code spells them, in code spans | One voice | `make verify-prose` (Vale `Marmot.R-WRITE-8`, warning) |
+| R-WRITE-10 | Docs and READMEs leave out filler and hype words: simply, just, easy, straightforward, obviously, merely, please, powerful, robust, unlock | They add nothing, and they cost trust when the task is not easy for the reader | `make verify-prose` (Vale `Marmot.R-WRITE-10`, error) |
+| R-WRITE-12 | Docs refer to things by name or by link, never by position ("see above", "the table below", "the former"); describing a screen layout ("on the left") is fine | People scan, and agents read one section at a time | `make verify-prose` (Vale `Marmot.R-WRITE-12`, error) |
+| R-WRITE-13 | Docs describe what the product does today: no "currently", "coming soon" or "will be added" | Such words date the page, and a planned feature reads as a promise | `make verify-prose` (Vale `Marmot.R-WRITE-13`, error) |
+| R-WRITE-14 | Headings, titles and sidebar labels are in sentence case | Title Case reads as marketing and is applied inconsistently | `make verify-prose` (Vale `Marmot.R-WRITE-14`, warning), review |
+| R-WRITE-15 | No exclamation marks in docs or UI strings | The voice stays calm | `make verify-prose` (Vale `Marmot.R-WRITE-15`, error) |
+| R-WRITE-16 | Use the plain, common word: "select" not "click", "manually" not "by hand", "remove" not "get rid of", "you can" not "allows you to" | Plain words read faster for every reader | `make verify-prose` (Vale `Marmot.R-WRITE-16`, error) |
+| R-WRITE-18 | Docs sentences stay under about 25 words and paragraphs under about five sentences | Long sentences are skimmed and misread | `make verify-prose` (Vale `Marmot.R-WRITE-18`, warning, over 30 words), review |
+| R-WRITE-19 | Examples use realistic names (`warehouse`, `orders_daily`, `marmot.example.com`) and IP addresses from the documentation ranges (192.0.2.0/24, 198.51.100.0/24), never foo, Acme or lorem ipsum | Realistic examples show how the thing is really used | `make verify-prose` (Vale `Marmot.R-WRITE-19`, warning, prose only), review |
+| R-WRITE-21 | Docs talk to the reader as "you" and give steps in the imperative; "we" only when the team recommends or admits something, never "I" | One voice across every page | `make verify-prose` (Vale `Marmot.R-WRITE-21`, warning) |
+| R-WRITE-22 | No en dash or spaced hyphen used as a dash; a page title's " - Marmot" suffix is a separator | Same as R-WRITE-6 | `make verify-prose` (Vale `Marmot.R-WRITE-22`, warning) |
+| R-WRITE-23 | Use the short form of a wordy phrase: "to" not "in order to", "can" not "is able to", "before" not "prior to", "some" not "a number of" | Every extra word is one more the reader skims past | `make verify-prose` (Vale `Marmot.R-WRITE-23`, error) |
+| R-WRITE-24 | Docs name people and work plainly, with no project jargon: never pilot, stakeholder, champion, adoption, journey, leverage, empower, buy-in, quick win or best practice | Jargon is longer than the plain words and reads as consultancy | `make verify-prose` (Vale `Marmot.R-WRITE-24`, error) |
+| R-WRITE-26 | No hedges, intensifiers or announcing phrases: very, really, actually, basically, essentially, quite, of course, in other words, "note that", "keep in mind that", "it's worth noting that" | They weaken the sentence and add no fact; if something matters, say it | `make verify-prose` (Vale `Marmot.R-WRITE-26`, error) |
+| R-WRITE-27 | Say what the product does in the present tense: "Marmot sends", not "Marmot will send" | The product already does it; the future tense reads as a promise | `make verify-prose` (Vale `Marmot.R-WRITE-27`, warning) |
 
 ## Tests
 

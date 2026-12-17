@@ -75,7 +75,7 @@ See [Creating a Marmot Plugin](https://marmotdata.io/docs/next/Develop/creating-
 - `hidden:"true"`: kept in the spec, so Marmot still encrypts and masks it, but not shown in the form
 - `file:"true"`: the value is a path the plugin reads on its own machine, such as a token or certificate file; a host that runs plugins for other people refuses paths it has not allowed
 - `default`: default value
-- `group`: the form section the field belongs to (see below)
+- `group`: the form section the field belongs to; ungrouped fields come first
 - `show_when`: shows the field only while another field meets a condition:
 
 | Tag | Shown while |
@@ -90,7 +90,7 @@ A second part naming an operator is always the operator, so a field shown when a
 
 Fields without a group are shown first. Other groups follow as expanded sections in the order they first appear, except `Advanced`, which is collapsed at the bottom; put anything rarely needed there. A group whose fields are all booleans renders as a checklist. `DeriveSpec` with `Override(name, Description(...), Group(...))` adjusts a field that comes from an embedded struct, such as `zone`.
 
-The `default` tag pre-fills the UI form; call `ApplyDefaults(config, raw)` in `Validate` so defaults also apply to configs written by hand.
+The `default` tag pre-fills the UI form; call `ApplyDefaults(config, raw)` in `Validate` so defaults also apply to configs written manually.
 
 `BaseConfig` (embed it inline) adds the standard `tags`, `external_links`, `filter` and `zone` fields every plugin supports. Filtering is applied by the host after discovery; plugins only carry the config.
 
@@ -125,7 +125,7 @@ To test a plugin that signs in with Marmot's identity, `plugintest.NewIssuer(t)`
 
 ## Protocol
 
-The handshake pins `ProtocolVersion` (currently 1). Bump it on breaking changes to the wire protocol; hosts refuse plugins built against a different version. Adding an RPC is not breaking: old plugins answer it with `Unimplemented`. Regenerate the gRPC code after editing `proto/plugin.proto`:
+The handshake pins `ProtocolVersion`, which is 1. Bump it on breaking changes to the wire protocol; hosts refuse plugins built against a different version. Adding an RPC is not breaking: old plugins answer it with `Unimplemented`. Regenerate the gRPC code after editing `proto/plugin.proto`:
 
 ```sh
 protoc --go_out=. --go_opt=paths=source_relative \
