@@ -221,9 +221,20 @@ permissions:
 
 Both OAuth URLs must be `https` and at a host a `host` rule under `network` names, so the person approving the plugin sees where the sign-in goes. A `github`, `aws`, `gcp` or `azure` entry takes no other keys. The `aws`, `gcp` and `azure` entries allow connections to their endpoints on port 443 only, and `Permissions.ImpliedNetwork` lists those endpoints so a host can show them to the person approving the plugin.
 
+A plugin that needs more memory or more processes than most can say so under `resources`:
+
+```yaml
+permissions:
+  resources:
+    memory: 4GiB
+    processes: 512
+```
+
+`memory` is a whole number of `MiB` or `GiB`, from `16MiB` to `1024GiB`, and `processes` counts the processes and threads the plugin runs at once at its peak. Both are optional. A host sizes the plugin's limits from the declaration and shows it to the person approving the plugin. A host that caps plugins lower keeps its own cap, so declare what the plugin needs for a large source and no more.
+
 A plugin with a manifest must declare what it does. `Serve` refuses to start a `Source` that implements an interface the manifest leaves out, or that lacks one the manifest declares, and the error names the line to change. A `Discover` that returns an undeclared section fails the same way.
 
-Hosts compare declarations with `Permissions.Covers`, `Permissions.Diff` and `MetaGrowth`, which report what a new version asks for beyond an approved one: a new host, a wider wildcard, another port, a new file rule, `read` turned into `read_write`, a new capability, a new sign-in or one with other endpoints or another scope, or a changed tool or trigger manifest. `Permissions.Allows` answers whether a connection is within the rules for a given config. `Permissions.AllowsName` answers the same for a name on any port, for DNS questions. `Permissions.AllowsUnix` answers it for a Unix socket.
+Hosts compare declarations with `Permissions.Covers`, `Permissions.Diff` and `MetaGrowth`, which report what a new version asks for beyond an approved one: a new host, a wider wildcard, another port, a new file rule, `read` turned into `read_write`, a new capability, a new sign-in or one with other endpoints or another scope, more memory or more processes under `resources`, or a changed tool or trigger manifest. `Permissions.Allows` answers whether a connection is within the rules for a given config. `Permissions.AllowsName` answers the same for a name on any port, for DNS questions. `Permissions.AllowsUnix` answers it for a Unix socket.
 
 ## Network access
 

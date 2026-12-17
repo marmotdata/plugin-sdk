@@ -55,6 +55,98 @@ type Permissions struct {
 	Files        []FileRule    `json:"files,omitempty"`
 	Capabilities []Capability  `json:"capabilities,omitempty"`
 	SignIn       []HostSignIn  `json:"sign_in,omitempty"`
+	// Resources is what the plugin expects to need at its peak, when its author declares it.
+	Resources *Resources `json:"resources,omitempty"`
+}
+
+// Resources is what a plugin expects to need at its peak: Memory as a whole number of MiB or GiB, such as "4GiB", and Processes as the most processes and threads it runs at once. A host sizes the limits of the plugin from it and shows it to the person approving the plugin. It asks and never grants: a host that caps plugins lower still holds the plugin to its own cap.
+type Resources struct {
+	Memory    string `json:"memory,omitempty"`
+	Processes int    `json:"processes,omitempty"`
+}
+
+// Bounds of a resources declaration.
+const (
+	minResourceMemoryBytes = 16 << 20
+	maxResourceMemoryBytes = 1024 << 30
+	maxResourceProcesses   = 65536
+)
+
+var resourceMemoryPattern = regexp.MustCompile(`^([1-9][0-9]{0,6})(MiB|GiB)$`)
+
+// MemoryBytes returns the declared memory in bytes, or 0 when none is declared or it is not written as the manifest format demands.
+func (r *Resources) MemoryBytes() uint64 {
+	if r == nil {
+		return 0
+	}
+	match := resourceMemoryPattern.FindStringSubmatch(r.Memory)
+	if match == nil {
+		return 0
+	}
+	n, err := strconv.ParseUint(match[1], 10, 64)
+	if err != nil {
+		return 0
+	}
+	if match[2] == "GiB" {
+		return n << 30
+	}
+	return n << 20
+}
+
+// String renders the declaration as it is written in a manifest, on one line.
+func (r Resources) String() string {
+	var parts []string
+	if r.Memory != "" {
+		parts = append(parts, "memory: "+r.Memory)
+	}
+	if r.Processes != 0 {
+		parts = append(parts, fmt.Sprintf("processes: %d", r.Processes))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func (r *Resources) validate() error {
+	if r == nil {
+		return nil
+	}
+	if r.Memory == "" && r.Processes == 0 {
+		return errors.New("resources needs memory, processes or both; leave it out when the plugin has nothing to declare")
+	}
+	if r.Memory != "" {
+		bytes := r.MemoryBytes()
+		if bytes == 0 {
+			return fmt.Errorf("memory %q must be a whole number of MiB or GiB, such as 512MiB or 4GiB", r.Memory)
+		}
+		if bytes < minResourceMemoryBytes || bytes > maxResourceMemoryBytes {
+			return fmt.Errorf("memory %q must be between 16MiB and 1024GiB", r.Memory)
+		}
+	}
+	if r.Processes < 0 || r.Processes > maxResourceProcesses {
+		return fmt.Errorf("processes %d must be between 1 and %d", r.Processes, maxResourceProcesses)
+	}
+	return nil
+}
+
+// grownBeyond returns what next asks for above approved, or nil when it asks for no more. Each field of the result is set only where it grew.
+func (r *Resources) grownBeyond(next *Resources) *Resources {
+	if next == nil {
+		return nil
+	}
+	var grown Resources
+	approvedProcesses := 0
+	if r != nil {
+		approvedProcesses = r.Processes
+	}
+	if next.MemoryBytes() > r.MemoryBytes() {
+		grown.Memory = next.Memory
+	}
+	if next.Processes > approvedProcesses {
+		grown.Processes = next.Processes
+	}
+	if grown == (Resources{}) {
+		return nil
+	}
+	return &grown
 }
 
 // The types of sign-in a manifest may declare.
@@ -391,6 +483,9 @@ func (p Permissions) Validate() error {
 			}
 		}
 	}
+	if err := p.Resources.validate(); err != nil {
+		return fmt.Errorf("permissions.resources: %w", err)
+	}
 	known := Capabilities()
 	for i, capability := range p.Capabilities {
 		if !slices.Contains(known, capability) {
@@ -532,14 +627,17 @@ func (p Permissions) HasCapability(capability Capability) bool {
 	return slices.Contains(p.Capabilities, capability)
 }
 
-// Covers reports whether p allows everything other does: each of other's network and file rules is covered by one of p's, and each of its capabilities is declared by p. A host uses it to tell whether a new version of a plugin stays within what was approved.
+// Covers reports whether p allows everything other does: each of other's network and file rules is covered by one of p's, each of its capabilities is declared by p, and it expects to need no more memory or processes than p declares. A host uses it to tell whether a new version of a plugin stays within what was approved.
 func (p Permissions) Covers(other Permissions) bool {
 	return p.Diff(other).Empty()
 }
 
-// Equal reports whether p and other declare the same rules and capabilities, in any order.
+// Equal reports whether p and other declare the same rules, capabilities, sign-ins and resources, in any order.
 func (p Permissions) Equal(other Permissions) bool {
 	if len(p.Network) != len(other.Network) || len(p.Files) != len(other.Files) || len(p.Capabilities) != len(other.Capabilities) || len(p.SignIn) != len(other.SignIn) {
+		return false
+	}
+	if p.Resources.MemoryBytes() != other.Resources.MemoryBytes() || p.Resources.grownBeyond(other.Resources) != nil || other.Resources.grownBeyond(p.Resources) != nil {
 		return false
 	}
 	for _, signIn := range other.SignIn {
@@ -575,6 +673,8 @@ type PermissionGrowth struct {
 	Capabilities []Capability `json:"capabilities,omitempty"`
 	// SignIn holds the new version's sign-ins that no approved one covers: a new sign-in, other endpoints, another setting or another scope.
 	SignIn []HostSignIn `json:"sign_in,omitempty"`
+	// Resources holds what the new version expects to need above what the approved one declared: more memory, more processes or both, each set only where it grew.
+	Resources *Resources `json:"resources,omitempty"`
 	// ToolsChanged is set when the new version has tools and its tool manifest differs from the approved one.
 	ToolsChanged bool `json:"tools_changed,omitempty"`
 	// TriggersChanged is set when the new version has triggers and its trigger manifest differs from the approved one.
@@ -583,7 +683,7 @@ type PermissionGrowth struct {
 
 // Empty reports whether nothing grew.
 func (g PermissionGrowth) Empty() bool {
-	return len(g.Network) == 0 && len(g.Files) == 0 && len(g.Capabilities) == 0 && len(g.SignIn) == 0 && !g.ToolsChanged && !g.TriggersChanged
+	return len(g.Network) == 0 && len(g.Files) == 0 && len(g.Capabilities) == 0 && len(g.SignIn) == 0 && g.Resources == nil && !g.ToolsChanged && !g.TriggersChanged
 }
 
 // Diff returns what next allows that p does not. Rules and capabilities that next drops are not growth.
@@ -609,6 +709,7 @@ func (p Permissions) Diff(next Permissions) PermissionGrowth {
 			growth.SignIn = append(growth.SignIn, signIn)
 		}
 	}
+	growth.Resources = p.Resources.grownBeyond(next.Resources)
 	return growth
 }
 
