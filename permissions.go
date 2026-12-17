@@ -65,9 +65,22 @@ const (
 	HostSignInGitHub = "github"
 	// HostSignInAWS signs in to AWS through its Security Token Service, for the AWS credential helper: assuming a role with Marmot's identity or with keys. It allows connections to the STS endpoints without a network rule of their own.
 	HostSignInAWS = "aws"
+	// HostSignInGoogleCloud signs in to Google Cloud, for the Google Cloud credential helper: exchanging Marmot's identity for an access token, or using a service account key. It allows connections to Google's token endpoints without a network rule of their own.
+	HostSignInGoogleCloud = "gcp"
+	// HostSignInEntraID signs in to Azure with a Microsoft Entra identity, for the Azure credential helper. It allows connections to the Entra ID sign-in endpoints without a network rule of their own.
+	HostSignInEntraID = "azure"
 )
 
-// HostSignIn is one sign-in a plugin asks the host to run for it, so that the plugin holds only a short-lived token and never the secret behind it. Type is HostSignInOAuth2, HostSignInGitHub or HostSignInAWS; the other fields belong to HostSignInOAuth2.
+// hostSignInTypes lists every type of sign-in, in the order messages name them.
+var hostSignInTypes = []string{HostSignInOAuth2, HostSignInGitHub, HostSignInAWS, HostSignInGoogleCloud, HostSignInEntraID}
+
+// signInTypeList writes the types of sign-in as a sentence does, with last before the final one.
+func signInTypeList(last string) string {
+	n := len(hostSignInTypes)
+	return strings.Join(hostSignInTypes[:n-1], ", ") + " " + last + " " + hostSignInTypes[n-1]
+}
+
+// HostSignIn is one sign-in a plugin asks the host to run for it, so that the plugin holds only a short-lived token and never the secret behind it. Type is one of the HostSignIn constants; the other fields belong to HostSignInOAuth2.
 type HostSignIn struct {
 	Type string `json:"type"`
 	// AuthorizeURL and TokenURL are the system's OAuth endpoints. Both must be https and at hosts the network rules name, so the person approving the plugin sees where the sign-in goes.
@@ -102,16 +115,16 @@ func (s HostSignIn) String() string {
 // validate checks one sign-in against the network rules it is declared beside.
 func (s HostSignIn) validate(p Permissions) error {
 	switch s.Type {
-	case HostSignInGitHub, HostSignInAWS:
+	case HostSignInGitHub, HostSignInAWS, HostSignInGoogleCloud, HostSignInEntraID:
 		if s.AuthorizeURL != "" || s.TokenURL != "" || len(s.Scopes) > 0 || s.TokenField != "" {
-			return fmt.Errorf("a %s sign-in takes no other settings", s.Type)
+			return fmt.Errorf("the %s sign-in takes no other settings", s.Type)
 		}
 		return nil
 	case HostSignInOAuth2:
 	case "":
-		return fmt.Errorf("a sign-in needs a type: %s, %s or %s", HostSignInOAuth2, HostSignInGitHub, HostSignInAWS)
+		return fmt.Errorf("a sign-in needs a type: %s", signInTypeList("or"))
 	default:
-		return fmt.Errorf("%q is not a type of sign-in; the types are %s, %s and %s", s.Type, HostSignInOAuth2, HostSignInGitHub, HostSignInAWS)
+		return fmt.Errorf("%q is not a type of sign-in; the types are %s", s.Type, signInTypeList("and"))
 	}
 	for name, raw := range map[string]string{"authorize_url": s.AuthorizeURL, "token_url": s.TokenURL} {
 		if raw == "" {
@@ -170,9 +183,59 @@ func (p Permissions) HasSignIn(signInType string) bool {
 // awsSTSHostPattern matches the endpoints of the AWS Security Token Service: the global one and the regional ones, in every partition.
 var awsSTSHostPattern = regexp.MustCompile(`^sts(-fips)?(\.[a-z0-9-]+)?\.amazonaws\.com(\.cn)?$`)
 
-// impliedAllows reports whether a declared sign-in allows a connection no network rule names. An aws sign-in allows the STS endpoints on 443, which is where a role is assumed, so the manifest of a plugin for AWS need not list one per region.
+// googleTokenHosts are the endpoints the Google Cloud credential helper asks for tokens: the Security Token Service that exchanges Marmot's identity, the service that impersonates a service account, and the OAuth endpoint a service account key signs in at.
+var googleTokenHosts = []string{"sts.googleapis.com", "iamcredentials.googleapis.com", "oauth2.googleapis.com"}
+
+// entraTokenHosts are the sign-in endpoints of Microsoft Entra ID: the global cloud, the US Government cloud and the cloud operated in China.
+var entraTokenHosts = []string{"login.microsoftonline.com", "login.microsoftonline.us", "login.chinacloudapi.cn"}
+
+// awsSTSDisplayHost stands for the STS endpoints in ImpliedNetwork.
+const awsSTSDisplayHost = "sts.*.amazonaws.com"
+
+// impliedAllows reports whether a declared sign-in allows a connection no network rule names, always on 443. An aws sign-in allows the STS endpoints, which is where a role is assumed, so the manifest of a plugin for AWS need not list one per region. A gcp sign-in allows Google's token endpoints and an azure sign-in the Entra ID sign-in endpoints.
 func (p Permissions) impliedAllows(host string, port int) bool {
-	return port == 443 && p.HasSignIn(HostSignInAWS) && awsSTSHostPattern.MatchString(host)
+	if port != 443 {
+		return false
+	}
+	switch {
+	case p.HasSignIn(HostSignInAWS) && awsSTSHostPattern.MatchString(host):
+		return true
+	case p.HasSignIn(HostSignInGoogleCloud) && slices.Contains(googleTokenHosts, host):
+		return true
+	case p.HasSignIn(HostSignInEntraID) && slices.Contains(entraTokenHosts, host):
+		return true
+	}
+	return false
+}
+
+// ImpliedEndpoint is a connection a declared sign-in allows without a network rule of its own. Host is for showing to a person and is not a rule: for the aws sign-in it is a pattern standing for the global and regional STS endpoints, and for the others it is one exact host. Allows and AllowsName are what decide a connection.
+type ImpliedEndpoint struct {
+	SignIn string `json:"sign_in"`
+	Host   string `json:"host"`
+	Port   int    `json:"port"`
+}
+
+// ImpliedNetwork lists the connections the declared sign-ins allow beyond the network rules, in the order the sign-ins are declared, so a host can show them to the person approving the plugin.
+func (p Permissions) ImpliedNetwork() []ImpliedEndpoint {
+	var out []ImpliedEndpoint
+	for i, signIn := range p.SignIn {
+		if slices.ContainsFunc(p.SignIn[:i], func(earlier HostSignIn) bool { return earlier.Type == signIn.Type }) {
+			continue
+		}
+		var hosts []string
+		switch signIn.Type {
+		case HostSignInAWS:
+			hosts = []string{awsSTSDisplayHost}
+		case HostSignInGoogleCloud:
+			hosts = googleTokenHosts
+		case HostSignInEntraID:
+			hosts = entraTokenHosts
+		}
+		for _, host := range hosts {
+			out = append(out, ImpliedEndpoint{SignIn: signIn.Type, Host: host, Port: 443})
+		}
+	}
+	return out
 }
 
 // FileAccess is what a plugin may do with a local file or directory.

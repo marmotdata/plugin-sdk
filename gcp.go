@@ -119,7 +119,7 @@ func bareGCPProvider(s string) string {
 // the host's refreshes. Otherwise a key (JSON content or file) is used
 // when given, and Application Default Credentials when not.
 //
-// In a plugin the host runs sandboxed (see Brokered) the token requests go through the host, and Application Default Credentials fail with ErrAmbientCredentials. What works there is a key, as credentials_json or as a credentials_file in a directory the plugin may read, and federation when the manifest declares the workload_identity capability and its network rules cover Google's token endpoints.
+// In a plugin the host runs sandboxed (see Brokered) the token requests go through the host, and Application Default Credentials fail with ErrAmbientCredentials. What works there is a key, as credentials_json or as a credentials_file in a directory the plugin may read, and federation when the manifest declares the workload_identity capability. Google's token endpoints are reached through the gcp sign-in of the manifest, or through network rules that name them.
 func (c *GCPCredentials) TokenSource(ctx context.Context, scopes ...string) (oauth2.TokenSource, error) {
 	if len(scopes) == 0 {
 		scopes = []string{gcpCloudPlatformScope}

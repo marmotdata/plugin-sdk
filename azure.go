@@ -92,7 +92,7 @@ func (c *AzureCredentials) Federate(raw RawConfig) error {
 // in IdentityTokenFile as a client assertion; Entra's SDK reads the
 // file again at every token request, so a long run follows the host's
 // refreshes. Neither method contacts Azure until the first token request.
-// In a plugin the host runs sandboxed (see Brokered) the server's own credential (use_default) fails with ErrAmbientCredentials. Federation works there when the manifest declares the workload_identity capability and its network rules cover Entra's token endpoint, and its requests go through the host.
+// In a plugin the host runs sandboxed (see Brokered) the server's own credential (use_default) fails with ErrAmbientCredentials. Federation works there when the manifest declares the workload_identity capability and reaches Entra's sign-in endpoint through the azure sign-in of the manifest or a network rule that names it, and its requests go through the host.
 func (c *AzureCredentials) Credential(ctx context.Context) (azcore.TokenCredential, error) {
 	if Brokered() && !c.Federated() {
 		return nil, ambientCredentials("the Marmot server's own Azure credential (use_default) is not available; set tenant_id and client_id, or use the connection string or key settings of the plugin")

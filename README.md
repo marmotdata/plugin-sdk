@@ -203,6 +203,8 @@ Each entry under `sign_in` asks the host to run a sign-in for the plugin, so the
 | `oauth2` | Runs an OAuth authorization code flow with PKCE against `authorize_url` and `token_url`, asking for `scopes`, and writes a fresh access token into the setting named by `token_field` before each call. It keeps the client secret and the refresh token |
 | `github` | Writes a short-lived GitHub token for the repositories chosen for the pipeline into the config before each call |
 | `aws` | Lets the AWS credential helper reach the Security Token Service, where roles are assumed, without a network rule for each region |
+| `gcp` | Lets the Google Cloud credential helper reach Google's token endpoints (`sts.googleapis.com`, `iamcredentials.googleapis.com` and `oauth2.googleapis.com`) without a network rule for each |
+| `azure` | Lets the Azure credential helper reach the Microsoft Entra ID sign-in endpoints (`login.microsoftonline.com`, `login.microsoftonline.us` and `login.chinacloudapi.cn`) without a network rule for each |
 
 ```yaml
 permissions:
@@ -217,7 +219,7 @@ permissions:
       token_field: access_token
 ```
 
-Both OAuth URLs must be `https` and at a host a `host` rule under `network` names, so the person approving the plugin sees where the sign-in goes. A `github` or `aws` entry takes no other keys.
+Both OAuth URLs must be `https` and at a host a `host` rule under `network` names, so the person approving the plugin sees where the sign-in goes. A `github`, `aws`, `gcp` or `azure` entry takes no other keys. The `aws`, `gcp` and `azure` entries allow connections to their endpoints on port 443 only, and `Permissions.ImpliedNetwork` lists those endpoints so a host can show them to the person approving the plugin.
 
 A plugin with a manifest must declare what it does. `Serve` refuses to start a `Source` that implements an interface the manifest leaves out, or that lacks one the manifest declares, and the error names the line to change. A `Discover` that returns an undeclared section fails the same way.
 
