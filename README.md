@@ -61,7 +61,7 @@ Build the binary with a `marmot-plugin-` name prefix and drop it in `~/.marmot/p
 
 A `Source` can optionally implement `DataFetcher` to power sample-row previews on asset pages; `Serve` detects it automatically. Test your built binary over the real wire protocol with the `plugintest` package.
 
-See [Creating a Marmot Plugin](https://marmotdata.io/docs/next/Develop/creating-plugins) for a step-by-step guide.
+[Create a community plugin](https://marmotdata.io/docs/next/Develop/create-community-plugin) is a step-by-step guide, and the [plugin SDK reference](https://marmotdata.io/docs/next/Develop/plugin-sdk-reference) covers every interface and helper.
 
 ## Config specs
 
