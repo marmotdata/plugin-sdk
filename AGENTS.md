@@ -1,8 +1,9 @@
 # Guide for coding agents
 
 How to work on the plugin SDK with any coding agent. It covers only what the repository does not make obvious.
-The rules, with ids, are in [RULES.md](RULES.md); if the two disagree, RULES.md wins. The README is the user
-documentation for plugin authors.
+The rules, with ids, are in [RULES.md](RULES.md); if the two disagree, RULES.md wins. The documentation for
+plugin authors is the plugin SDK and plugin manifest reference in the Marmot docs, linked from the README; hosting
+and the protocol are in CONTRIBUTING.md.
 
 ## Before handing work back
 
@@ -42,7 +43,7 @@ golangci-lint, and the first `make verify-prose` downloads a pinned Vale into `b
 
 - R-SDK-1: never remove or change an exported identifier; add a new one beside it.
 - R-SDK-2: never rename or retype a JSON field; add a new field instead.
-- R-SDK-5: a change plugin authors see updates the README in the same commit.
+- R-SDK-5: a change plugin authors see updates the plugin SDK or manifest reference in the Marmot docs.
 - R-SDK-6: behaviour that crosses the process boundary is tested through `plugintest`.
 - R-TEST-1: never weaken a test or copy observed output into an expectation.
 - R-PROC-1: stage only your own hunks of shared files.

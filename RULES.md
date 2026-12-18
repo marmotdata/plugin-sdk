@@ -20,7 +20,7 @@ the Go, Writing, Tests and Agent files sections keep the same id and meaning as 
 | R-SDK-2 | JSON tags on exchanged types are wire format: never rename or retype a field; add a new `omitempty` field instead | The host and plugins are built against different commits and decode each other's JSON | review |
 | R-SDK-3 | A breaking change to the wire protocol bumps `ProtocolVersion`; adding an RPC, a message or a field does not | Hosts refuse plugins with another version, so a needless bump strands every plugin | review |
 | R-SDK-4 | `proto/*.pb.go` are regenerated with `make proto` in the same commit as the `.proto` change, never edited by hand | Hand edits disappear at the next generation | review |
-| R-SDK-5 | A change plugin authors see (a type, helper, struct tag or behaviour) updates `README.md` in the same commit | The README is the SDK's documentation | review |
+| R-SDK-5 | A change plugin authors see (a type, helper, struct tag or behaviour) updates the plugin SDK or plugin manifest reference in the Marmot repository's `web/docs` when it lands | Those pages are the SDK's documentation, and the README links to them | review |
 | R-SDK-6 | Behaviour that crosses the process boundary is tested through `plugintest` against a built binary, not only in process | In-process tests miss what the wire encoding drops | review |
 | R-SDK-7 | A config field that may hold a credential carries `sensitive:"true"`, and SDK helpers never log or return secret values in errors | Sensitive values are stored encrypted and shown masked, and errors reach users | review |
 

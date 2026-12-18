@@ -8,5 +8,60 @@ Thanks for helping with the SDK: issues and pull requests are welcome on GitHub.
    optional pre-commit hook.
 3. Keep the exported API and the wire format compatible (R-SDK-1 to R-SDK-3), because plugins pin different
    commits of this module.
-4. Update the README in the same change when plugin authors will see the difference (R-SDK-5).
+4. When plugin authors will see the difference, update the
+   [plugin SDK reference](https://marmotdata.io/docs/Develop/plugin-sdk-reference) or the
+   [plugin manifest reference](https://marmotdata.io/docs/Develop/plugin-manifest-reference) in the Marmot
+   repository's `web/docs` (R-SDK-5).
 5. Write commit messages as `area: what changed`, one logical change per commit.
+
+## Hosting plugins
+
+This section is for the host side, such as Marmot itself. `Open` launches a plugin binary whose SHA-256 the
+host recorded when it first trusted it. `OpenWithOptions` takes the same arguments and an `OpenOptions`:
+
+| Option | Effect |
+|---|---|
+| `Cmd` | Launches the plugin through the host's own launcher. Nothing is hashed for a custom command, so the host checks the binary itself and hands the launcher what it checked |
+| `Env` | The whole environment of the process, in place of the host's environment without its `MARMOT_` variables |
+| `ExtraFiles` | File descriptors passed to the process |
+| `DialHandler` | Runs the plugin in brokered mode: the handler opens every connection the plugin asks for, and the plugin is never sent an identity token file |
+| `IdentityHandler` | Answers the plugin's requests for Marmot's identity token. Without it, a config that signs in with Marmot's identity is refused before the plugin runs |
+| `UnixDialHandler` | Opens the Unix sockets the plugin dials. Without it those dials are refused |
+| `Resolver` | Answers the plugin's `LookupSRV`, `LookupTXT` and `LookupHost` calls. Without it they fail in a brokered plugin |
+| `MaxResultBytes` | Caps any one message from the plugin; a larger one fails the call with `ResourceExhausted` |
+| `CallTimeout` | Bounds every call except `WatchTrigger` |
+
+`DialHandler` receives the host name as the plugin wrote it, so the handler decides which names, ports and
+resolved addresses are allowed. Setting it confines nothing: keeping the process off the network is the job of
+the launcher in `Cmd`. Check `Meta.HasHostCapability(HostCapabilityBrokeredNet)` before running a plugin this
+way, because a plugin built against an older SDK doesn't use the handler.
+
+`IdentityHandler` receives the audience the plugin asked for, which the host must not trust. Mint only for the
+audience `DeriveAudience` gives for the config of the call, only when the plugin's permissions declare
+`workload_identity` and cover that server, and refuse every other request. `Meta.HasHostCapability(HostCapabilityIdentity)`
+says whether the plugin's SDK asks at all.
+
+A plugin that declares no manifest runs as it did before manifests existed. For one that does, the host holds it
+to its `Permissions`:
+
+| Method | Answers |
+|---|---|
+| `Permissions.Covers`, `Permissions.Diff`, `MetaGrowth` | What a new version asks for beyond an approved one: a new host, a wider wildcard, another port, a new file rule or `read` turned into `read_write`. It also reports a new capability, a new or changed sign-in, more memory or processes, or a changed tool or trigger manifest |
+| `Permissions.Allows` | Whether a connection to a host and port is within the rules for a given config |
+| `Permissions.AllowsName` | The same for a name on any port, for DNS questions |
+| `Permissions.AllowsUnix` | The same for a Unix socket |
+| `Permissions.ImpliedNetwork` | The token endpoints the `aws`, `gcp` and `azure` sign-ins allow on port 443 beyond the network rules, to show the person approving the plugin |
+
+The `gcp` sign-in allows `sts.googleapis.com`, `iamcredentials.googleapis.com` and `oauth2.googleapis.com`. The
+`azure` sign-in allows `login.microsoftonline.com`, `login.microsoftonline.us` and `login.chinacloudapi.cn`.
+Neither takes any other key.
+
+## Protocol
+
+The handshake pins `ProtocolVersion`, which is 1, and hosts refuse plugins built against another version. Bump it
+only for a breaking change to the wire protocol. Adding an RPC isn't one, because old plugins answer it with
+`Unimplemented`. The `Host` service in the same file runs the other way. The host serves it to a brokered plugin
+over the go-plugin broker, and a plugin built before it never calls it.
+
+After editing `proto/plugin.proto`, regenerate the gRPC code with `make proto`, which runs `protoc` with the
+`protoc-gen-go` and `protoc-gen-go-grpc` plugins. Read `.agents/skills/change-protocol/SKILL.md` first.
