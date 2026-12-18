@@ -543,7 +543,7 @@ func (r NetworkRule) Validate() error {
 	}
 }
 
-// validateRuleHost accepts a lower-case DNS name of two or more labels, optionally behind one leading "*." label. Everything that could widen the rule beyond a name is refused: a bare wildcard, a wildcard over a whole public suffix such as "*.com", an IP address in any spelling, a CIDR range and a port.
+// validateRuleHost accepts a lower-case DNS name of two or more labels, optionally behind one leading "*." label. Everything that could widen the rule beyond a name is refused: a bare wildcard, a wildcard at or directly under a public suffix such as "*.com" or "*.github.io", an IP address in any spelling, a CIDR range and a port.
 func validateRuleHost(host string) error {
 	if host == "*" {
 		return errors.New(`host "*" would allow every host; name the hosts the plugin connects to`)
@@ -579,11 +579,24 @@ func validateRuleHost(host string) error {
 		return fmt.Errorf("host %q must be a DNS name, not an IP address", host)
 	}
 	if wildcard {
-		if suffix, icann := publicsuffix.PublicSuffix(name); icann && suffix == name {
-			return fmt.Errorf("host %q would allow every name under the public suffix %q", host, name)
+		if suffix := wildcardSuffix(name); suffix != "" {
+			return fmt.Errorf("host %q would allow every name under the public suffix %q, where anyone can register a name", host, suffix)
 		}
 	}
 	return nil
+}
+
+// wildcardSuffix returns the public suffix a wildcard over name would reach, or "": name itself when it is a public suffix, or the names directly under it when each of those is one, in the ICANN section of the list or the private section, where hosting services such as herokuapp.com and github.io give every customer a name.
+func wildcardSuffix(name string) string {
+	if suffix, _ := publicsuffix.PublicSuffix(name); suffix == name {
+		return name
+	}
+	// A label no list names stands for every label: a rule such as "*.compute.amazonaws.com" makes each name directly under name a public suffix.
+	probe := "marmot-wildcard-probe." + name
+	if suffix, _ := publicsuffix.PublicSuffix(probe); suffix == probe {
+		return "*." + name
+	}
+	return ""
 }
 
 // String renders the rule as it is written in a manifest, on one line.

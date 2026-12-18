@@ -104,7 +104,8 @@ func TestParseManifestIsStrict(t *testing.T) {
 func TestParseManifestAcceptsWhatTheFormatAllows(t *testing.T) {
 	for name, permissions := range map[string]string{
 		"no permissions at all":         "",
-		"wildcard under a private name": "  network:\n    - host: \"*.s3.amazonaws.com\"\n      port: 443\n",
+		"wildcard under a private name": "  network:\n    - host: \"*.warehouse.herokuapp.com\"\n      port: 443\n",
+		"wildcard over a cloud domain":  "  network:\n    - host: \"*.amazonaws.com\"\n      port: 443\n",
 		"same host on two ports":        "  network:\n    - host: db.example.com\n      port: 443\n    - host: db.example.com\n      port: 8443\n",
 		"nested config setting":         "  network:\n    - from_config: connection.host\n      port_from_config: connection.port\n",
 		"digits in a label":             "  network:\n    - host: api2.eu-west-1.example.com\n      port: 443\n",
@@ -509,5 +510,21 @@ func TestAWSSignInAllowsTheTokenServiceAndNothingElse(t *testing.T) {
 	for _, host := range []string{"s3.amazonaws.com", "sts.amazonaws.com.attacker.net", "attacker-sts.amazonaws.com", "sts.eu-west-1.attacker.amazonaws.com", "169.254.169.254", "sts.amazonaws.co", "evilsts.eu-west-1.amazonaws.com"} {
 		assert.False(t, with.Allows(nil, host, 443), host)
 		assert.False(t, with.AllowsName(nil, host), host)
+	}
+}
+
+// A wildcard at a public suffix from the private section of the list, or over names that are each a public suffix, reaches names anyone can register.
+func TestNetworkRuleRefusesWildcardsOverAnyPublicSuffix(t *testing.T) {
+	for _, host := range []string{"*.co.uk", "*.herokuapp.com", "*.github.io", "*.ngrok-free.app", "*.workers.dev", "*.s3.amazonaws.com", "*.blogspot.com", "*.r2.dev", "*.compute.amazonaws.com"} {
+		t.Run(host, func(t *testing.T) {
+			err := (NetworkRule{Host: host, Port: 443}).Validate()
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "public suffix")
+		})
+	}
+	for _, host := range []string{"*.example.com", "*.snowflakecomputing.com", "*.eu.example.com", "*.orders.herokuapp.com", "*.amazonaws.com"} {
+		t.Run(host, func(t *testing.T) {
+			require.NoError(t, (NetworkRule{Host: host, Port: 443}).Validate())
+		})
 	}
 }
