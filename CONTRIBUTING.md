@@ -46,10 +46,11 @@ to its `Permissions`:
 
 | Method | Answers |
 |---|---|
-| `Permissions.Covers`, `Permissions.Diff`, `MetaGrowth` | What a new version asks for beyond an approved one: a new host, a wider wildcard, another port, a new file rule or `read` turned into `read_write`. It also reports a new capability, a new or changed sign-in, more memory or processes, or a changed tool or trigger manifest |
+| `Permissions.Covers`, `Permissions.Diff`, `MetaGrowth` | What a new version asks for beyond an approved one: a new host, a wider wildcard, another port, any public host, a new file rule or `read` turned into `read_write`. It also reports a new capability, a new or changed sign-in, more memory or processes, or a changed tool or trigger manifest |
 | `Permissions.Allows` | Whether a connection to a host and port is within the rules for a given config |
 | `Permissions.AllowsName` | The same for a name on any port, for DNS questions |
 | `Permissions.AllowsUnix` | The same for a Unix socket |
+| `Permissions.AllowsAnyPublicHost`, `Permissions.AnyPublicHost` | Whether an `any_public_host` rule lets the plugin reach every public address on a port, or on some port for DNS questions. `Allows` and `AllowsName` never count that rule, so the host must check every address a name resolves to before it relies on it, and hold a private one to its own approval |
 | `Permissions.ImpliedNetwork` | The token endpoints the `aws`, `gcp` and `azure` sign-ins allow on port 443 beyond the network rules, to show the person approving the plugin |
 
 The `gcp` sign-in allows `sts.googleapis.com`, `iamcredentials.googleapis.com` and `oauth2.googleapis.com`. The

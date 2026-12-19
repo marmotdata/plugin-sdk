@@ -16,6 +16,8 @@ permissions:
       default_port: 5432
     - from_config: identity_url
       default_port: 443
+    - any_public_host: true
+      port: 443
   files:
     - from_config: path
     - from_config: journal

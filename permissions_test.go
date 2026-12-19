@@ -1,6 +1,7 @@
 package pluginsdk
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,49 +49,57 @@ func TestParseManifestIsStrict(t *testing.T) {
 		manifest string
 		want     string
 	}{
-		"unknown top-level key":     {"schema_version: 1\nname: orders\nnamespace: marmotdata\n", "namespace"},
-		"unknown permission key":    {manifestWith("  filesystem: [/etc]\n"), "filesystem"},
-		"unknown rule key":          {manifestWith("  network:\n    - host: db.example.com\n      port: 443\n      cidr: 10.0.0.0/8\n"), "cidr"},
-		"repeated key":              {"schema_version: 1\nname: orders\nname: other\n", "name"},
-		"missing schema version":    {"name: orders\n", "schema_version"},
-		"future schema version":     {"schema_version: 2\nname: orders\n", "schema_version"},
-		"missing name":              {"schema_version: 1\n", "name"},
-		"name with a namespace":     {"schema_version: 1\nname: marmotdata/orders\n", "name"},
-		"upper-case name":           {"schema_version: 1\nname: Orders\n", "name"},
-		"name of one character":     {"schema_version: 1\nname: o\n", "name"},
-		"name of forty characters":  {"schema_version: 1\nname: " + strings.Repeat("a", 40) + "\n", "name"},
-		"unknown capability":        {manifestWith("  capabilities: [filesystem]\n"), "not a capability"},
-		"repeated capability":       {manifestWith("  capabilities: [query, query]\n"), "listed twice"},
-		"bare wildcard":             {manifestWith("  network:\n    - host: \"*\"\n      port: 443\n"), "every host"},
-		"wildcard over a suffix":    {manifestWith("  network:\n    - host: \"*.com\"\n      port: 443\n"), "two or more labels"},
-		"wildcard over co.uk":       {manifestWith("  network:\n    - host: \"*.co.uk\"\n      port: 443\n"), "public suffix"},
-		"wildcard in the middle":    {manifestWith("  network:\n    - host: \"db.*.example.com\"\n      port: 443\n"), "one wildcard"},
-		"two wildcard labels":       {manifestWith("  network:\n    - host: \"*.*.example.com\"\n      port: 443\n"), "one wildcard"},
-		"partial wildcard label":    {manifestWith("  network:\n    - host: \"db*.example.com\"\n      port: 443\n"), "one wildcard"},
-		"IPv4 literal":              {manifestWith("  network:\n    - host: 192.0.2.10\n      port: 443\n"), "IP address"},
-		"IPv4 as one number":        {manifestWith("  network:\n    - host: \"3232235777\"\n      port: 443\n"), "two or more labels"},
-		"IPv4 with a hex part":      {manifestWith("  network:\n    - host: \"192.0.2.0x0a\"\n      port: 443\n"), "IP address"},
-		"IPv4 short form":           {manifestWith("  network:\n    - host: \"127.1\"\n      port: 443\n"), "IP address"},
-		"IPv6 literal":              {manifestWith("  network:\n    - host: \"2001:db8::1\"\n      port: 443\n"), "IP address"},
-		"bracketed IPv6 literal":    {manifestWith("  network:\n    - host: \"[2001:db8::1]\"\n      port: 443\n"), "IP address"},
-		"CIDR range":                {manifestWith("  network:\n    - host: 192.0.2.0/24\n      port: 443\n"), "range"},
-		"URL as host":               {manifestWith("  network:\n    - host: https://db.example.com\n      port: 443\n"), "range or a URL"},
-		"port in the host":          {manifestWith("  network:\n    - host: db.example.com:443\n      port: 443\n"), "without a port"},
-		"single-label host":         {manifestWith("  network:\n    - host: localhost\n      port: 443\n"), "two or more labels"},
-		"upper-case host":           {manifestWith("  network:\n    - host: DB.example.com\n      port: 443\n"), "lower-case"},
-		"trailing dot":              {manifestWith("  network:\n    - host: db.example.com.\n      port: 443\n"), "not a DNS name"},
-		"host without a port":       {manifestWith("  network:\n    - host: db.example.com\n"), "needs a port"},
-		"port zero":                 {manifestWith("  network:\n    - host: db.example.com\n      port: 0\n"), "needs a port"},
-		"port out of range":         {manifestWith("  network:\n    - host: db.example.com\n      port: 70000\n"), "not a TCP port"},
-		"negative port":             {manifestWith("  network:\n    - host: db.example.com\n      port: -1\n"), "not a TCP port"},
-		"host with a default port":  {manifestWith("  network:\n    - host: db.example.com\n      port: 443\n      default_port: 80\n"), "fixed port"},
-		"host and from_config":      {manifestWith("  network:\n    - host: db.example.com\n      from_config: host\n      port: 443\n"), "not both"},
-		"neither host nor config":   {manifestWith("  network:\n    - port: 443\n"), "needs host or from_config"},
-		"from_config without port":  {manifestWith("  network:\n    - from_config: host\n"), "needs port"},
-		"from_config port conflict": {manifestWith("  network:\n    - from_config: host\n      port: 443\n      default_port: 80\n"), "excludes"},
-		"from_config not a setting": {manifestWith("  network:\n    - from_config: \"*\"\n      port: 443\n"), "config setting"},
-		"repeated rule":             {manifestWith("  network:\n    - host: db.example.com\n      port: 443\n    - host: db.example.com\n      port: 443\n"), "listed twice"},
-		"not YAML":                  {"{", "plugin manifest"},
+		"unknown top-level key":                  {"schema_version: 1\nname: orders\nnamespace: marmotdata\n", "namespace"},
+		"unknown permission key":                 {manifestWith("  filesystem: [/etc]\n"), "filesystem"},
+		"unknown rule key":                       {manifestWith("  network:\n    - host: db.example.com\n      port: 443\n      cidr: 10.0.0.0/8\n"), "cidr"},
+		"repeated key":                           {"schema_version: 1\nname: orders\nname: other\n", "name"},
+		"missing schema version":                 {"name: orders\n", "schema_version"},
+		"future schema version":                  {"schema_version: 2\nname: orders\n", "schema_version"},
+		"missing name":                           {"schema_version: 1\n", "name"},
+		"name with a namespace":                  {"schema_version: 1\nname: marmotdata/orders\n", "name"},
+		"upper-case name":                        {"schema_version: 1\nname: Orders\n", "name"},
+		"name of one character":                  {"schema_version: 1\nname: o\n", "name"},
+		"name of forty characters":               {"schema_version: 1\nname: " + strings.Repeat("a", 40) + "\n", "name"},
+		"unknown capability":                     {manifestWith("  capabilities: [filesystem]\n"), "not a capability"},
+		"repeated capability":                    {manifestWith("  capabilities: [query, query]\n"), "listed twice"},
+		"bare wildcard":                          {manifestWith("  network:\n    - host: \"*\"\n      port: 443\n"), "every host"},
+		"wildcard over a suffix":                 {manifestWith("  network:\n    - host: \"*.com\"\n      port: 443\n"), "two or more labels"},
+		"wildcard over co.uk":                    {manifestWith("  network:\n    - host: \"*.co.uk\"\n      port: 443\n"), "public suffix"},
+		"wildcard in the middle":                 {manifestWith("  network:\n    - host: \"db.*.example.com\"\n      port: 443\n"), "one wildcard"},
+		"two wildcard labels":                    {manifestWith("  network:\n    - host: \"*.*.example.com\"\n      port: 443\n"), "one wildcard"},
+		"partial wildcard label":                 {manifestWith("  network:\n    - host: \"db*.example.com\"\n      port: 443\n"), "one wildcard"},
+		"IPv4 literal":                           {manifestWith("  network:\n    - host: 192.0.2.10\n      port: 443\n"), "IP address"},
+		"IPv4 as one number":                     {manifestWith("  network:\n    - host: \"3232235777\"\n      port: 443\n"), "two or more labels"},
+		"IPv4 with a hex part":                   {manifestWith("  network:\n    - host: \"192.0.2.0x0a\"\n      port: 443\n"), "IP address"},
+		"IPv4 short form":                        {manifestWith("  network:\n    - host: \"127.1\"\n      port: 443\n"), "IP address"},
+		"IPv6 literal":                           {manifestWith("  network:\n    - host: \"2001:db8::1\"\n      port: 443\n"), "IP address"},
+		"bracketed IPv6 literal":                 {manifestWith("  network:\n    - host: \"[2001:db8::1]\"\n      port: 443\n"), "IP address"},
+		"CIDR range":                             {manifestWith("  network:\n    - host: 192.0.2.0/24\n      port: 443\n"), "range"},
+		"URL as host":                            {manifestWith("  network:\n    - host: https://db.example.com\n      port: 443\n"), "range or a URL"},
+		"port in the host":                       {manifestWith("  network:\n    - host: db.example.com:443\n      port: 443\n"), "without a port"},
+		"single-label host":                      {manifestWith("  network:\n    - host: localhost\n      port: 443\n"), "two or more labels"},
+		"upper-case host":                        {manifestWith("  network:\n    - host: DB.example.com\n      port: 443\n"), "lower-case"},
+		"trailing dot":                           {manifestWith("  network:\n    - host: db.example.com.\n      port: 443\n"), "not a DNS name"},
+		"host without a port":                    {manifestWith("  network:\n    - host: db.example.com\n"), "needs a port"},
+		"port zero":                              {manifestWith("  network:\n    - host: db.example.com\n      port: 0\n"), "needs a port"},
+		"port out of range":                      {manifestWith("  network:\n    - host: db.example.com\n      port: 70000\n"), "not a TCP port"},
+		"negative port":                          {manifestWith("  network:\n    - host: db.example.com\n      port: -1\n"), "not a TCP port"},
+		"host with a default port":               {manifestWith("  network:\n    - host: db.example.com\n      port: 443\n      default_port: 80\n"), "fixed port"},
+		"host and from_config":                   {manifestWith("  network:\n    - host: db.example.com\n      from_config: host\n      port: 443\n"), "not both"},
+		"neither host nor config":                {manifestWith("  network:\n    - port: 443\n"), "needs host, from_config or any_public_host"},
+		"from_config without port":               {manifestWith("  network:\n    - from_config: host\n"), "needs port"},
+		"from_config port conflict":              {manifestWith("  network:\n    - from_config: host\n      port: 443\n      default_port: 80\n"), "excludes"},
+		"from_config not a setting":              {manifestWith("  network:\n    - from_config: \"*\"\n      port: 443\n"), "config setting"},
+		"repeated rule":                          {manifestWith("  network:\n    - host: db.example.com\n      port: 443\n    - host: db.example.com\n      port: 443\n"), "listed twice"},
+		"any public host with a host":            {manifestWith("  network:\n    - any_public_host: true\n      host: db.example.com\n      port: 443\n"), "names no host"},
+		"any public host with from_config":       {manifestWith("  network:\n    - any_public_host: true\n      from_config: host\n"), "names no host"},
+		"any public host with port_from_config":  {manifestWith("  network:\n    - any_public_host: true\n      port_from_config: port\n"), "names no host"},
+		"any public host with a default port":    {manifestWith("  network:\n    - any_public_host: true\n      default_port: 443\n"), "names no host"},
+		"any public host on a port out of range": {manifestWith("  network:\n    - any_public_host: true\n      port: 70000\n"), "not a TCP port"},
+		"any public host that is not a boolean":  {manifestWith("  network:\n    - any_public_host: \"*\"\n"), "any_public_host"},
+		"any public host turned off and no host": {manifestWith("  network:\n    - any_public_host: false\n      port: 443\n"), "needs host, from_config or any_public_host"},
+		"repeated any public host rule":          {manifestWith("  network:\n    - any_public_host: true\n    - any_public_host: true\n"), "listed twice"},
+		"not YAML":                               {"{", "plugin manifest"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -109,6 +118,9 @@ func TestParseManifestAcceptsWhatTheFormatAllows(t *testing.T) {
 		"same host on two ports":        "  network:\n    - host: db.example.com\n      port: 443\n    - host: db.example.com\n      port: 8443\n",
 		"nested config setting":         "  network:\n    - from_config: connection.host\n      port_from_config: connection.port\n",
 		"digits in a label":             "  network:\n    - host: api2.eu-west-1.example.com\n      port: 443\n",
+		"any public host on one port":   "  network:\n    - any_public_host: true\n      port: 443\n",
+		"any public host on any port":   "  network:\n    - any_public_host: true\n",
+		"any public host beside rules":  "  network:\n    - any_public_host: true\n      port: 443\n    - host: api.example.com\n      port: 443\n    - from_config: host\n      default_port: 5432\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			manifest := "schema_version: 1\nname: orders\n"
@@ -527,4 +539,98 @@ func TestNetworkRuleRefusesWildcardsOverAnyPublicSuffix(t *testing.T) {
 			require.NoError(t, (NetworkRule{Host: host, Port: 443}).Validate())
 		})
 	}
+}
+
+func TestParseManifestAnyPublicHost(t *testing.T) {
+	m, err := ParseManifest([]byte(manifestWith("  network:\n    - any_public_host: true\n      port: 443\n    - any_public_host: true\n")))
+	require.NoError(t, err)
+	assert.Equal(t, []NetworkRule{{AnyPublicHost: true, Port: 443}, {AnyPublicHost: true}}, m.Permissions.Network)
+	assert.Equal(t, "any_public_host: true, port: 443", m.Permissions.Network[0].String())
+	assert.Equal(t, "any_public_host: true", m.Permissions.Network[1].String())
+}
+
+func TestAnyPublicHostNamesNoHost(t *testing.T) {
+	onePort := Permissions{Network: []NetworkRule{{AnyPublicHost: true, Port: 443}, {Host: "api.example.com", Port: 8443}}}
+	anyPort := Permissions{Network: []NetworkRule{{AnyPublicHost: true}}}
+	config := RawConfig{"host": "db.example.com"}
+
+	// Allows and AllowsName stay about names, so a host that only knows them never lets any_public_host reach a private address.
+	assert.False(t, onePort.Allows(config, "db.example.com", 443))
+	assert.False(t, anyPort.Allows(config, "db.example.com", 443))
+	assert.False(t, onePort.AllowsName(config, "db.example.com"))
+	assert.False(t, anyPort.AllowsName(config, "db.example.com"))
+	assert.False(t, anyPort.AllowsUnix(config, "/run/db.sock"))
+	assert.True(t, onePort.Allows(config, "api.example.com", 8443), "the named rules beside it still match")
+
+	for _, tc := range []struct {
+		name        string
+		permissions Permissions
+		port        int
+		want        bool
+	}{
+		{"its own port", onePort, 443, true},
+		{"another port", onePort, 8443, false},
+		{"any port, 443", anyPort, 443, true},
+		{"any port, 5432", anyPort, 5432, true},
+		{"any port, 65535", anyPort, 65535, true},
+		{"port zero", anyPort, 0, false},
+		{"a port out of range", anyPort, 65536, false},
+		{"a negative port", anyPort, -1, false},
+		{"no rule", Permissions{Network: []NetworkRule{{Host: "api.example.com", Port: 443}}}, 443, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.permissions.AllowsAnyPublicHost(tc.port))
+		})
+	}
+	assert.True(t, onePort.AnyPublicHost())
+	assert.True(t, anyPort.AnyPublicHost())
+	assert.False(t, Permissions{Network: []NetworkRule{{Host: "api.example.com", Port: 443}, {FromConfig: "host", DefaultPort: 443}}}.AnyPublicHost())
+	assert.False(t, Permissions{}.AnyPublicHost())
+}
+
+func TestAnyPublicHostInCoversDiffAndEqual(t *testing.T) {
+	named := Permissions{Network: []NetworkRule{
+		{Host: "api.example.com", Port: 443},
+		{Host: "*.snowflakecomputing.com", Port: 443},
+	}}
+	onePort := Permissions{Network: []NetworkRule{{AnyPublicHost: true, Port: 443}}}
+	anyPort := Permissions{Network: []NetworkRule{{AnyPublicHost: true}}}
+
+	// Adding it is growth, whatever named rules were approved.
+	assert.False(t, named.Covers(onePort))
+	assert.Equal(t, PermissionGrowth{Network: onePort.Network}, named.Diff(onePort))
+	assert.Equal(t, PermissionGrowth{Network: onePort.Network}, MetaGrowth(&Meta{Permissions: &named}, &Meta{Permissions: &Permissions{Network: append(slices.Clone(named.Network), onePort.Network...)}}))
+	assert.Equal(t, PermissionGrowth{Network: anyPort.Network}, onePort.Diff(anyPort), "every port is wider than one")
+	assert.False(t, Permissions{}.Covers(onePort))
+
+	// Once approved, it covers every host rule on its port, and on every port when it fixes none.
+	assert.True(t, onePort.Covers(named))
+	assert.True(t, onePort.Covers(onePort))
+	assert.True(t, anyPort.Covers(onePort))
+	assert.True(t, anyPort.Covers(named))
+	assert.True(t, anyPort.Covers(Permissions{Network: []NetworkRule{{Host: "db.example.com", Port: 5432}}}))
+	assert.Equal(t, PermissionGrowth{Network: []NetworkRule{{Host: "db.example.com", Port: 5432}}}, onePort.Diff(Permissions{Network: []NetworkRule{{Host: "db.example.com", Port: 5432}}}))
+
+	// It never covers a from_config rule, which may reach a private host with the pipeline's allowance.
+	fromConfig := Permissions{Network: []NetworkRule{{FromConfig: "host", Port: 443}}}
+	assert.False(t, anyPort.Covers(fromConfig))
+	assert.Equal(t, PermissionGrowth{Network: fromConfig.Network}, anyPort.Diff(fromConfig))
+	assert.False(t, fromConfig.Covers(onePort))
+
+	// Dropping it is not growth.
+	assert.True(t, MetaGrowth(&Meta{Permissions: &onePort}, &Meta{Permissions: &named}).Empty())
+
+	assert.True(t, onePort.Equal(Permissions{Network: []NetworkRule{{AnyPublicHost: true, Port: 443}}}))
+	assert.False(t, onePort.Equal(anyPort))
+	assert.False(t, onePort.Equal(Permissions{Network: []NetworkRule{{Port: 443}}}))
+}
+
+func TestAnyPublicHostDoesNotNameASignInEndpoint(t *testing.T) {
+	signIn := "  sign_in:\n    - type: oauth2\n      authorize_url: https://auth.example.com/authorize\n      token_url: https://auth.example.com/token\n      token_field: access_token\n"
+	_, err := ParseManifest([]byte(manifestWith("  network:\n    - any_public_host: true\n      port: 443\n" + signIn)))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no network rule names")
+
+	_, err = ParseManifest([]byte(manifestWith("  network:\n    - any_public_host: true\n      port: 443\n    - host: auth.example.com\n      port: 443\n" + signIn)))
+	require.NoError(t, err)
 }

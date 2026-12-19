@@ -381,13 +381,15 @@ func (r FileRule) covers(other FileRule) bool {
 	return r.FromConfig == other.FromConfig && (r.Writable() || !other.Writable())
 }
 
-// NetworkRule allows TCP connections to one endpoint. It names the host either directly in Host, which may start with one "*." wildcard label, or through FromConfig, the config setting that holds it. A FromConfig setting may hold a Unix socket instead, as "unix:" and an absolute path; see AllowsUnix. A Host rule carries a fixed Port. A FromConfig rule takes its port from Port, from the setting named by PortFromConfig, from the port written in the host setting itself or, last, from DefaultPort.
+// NetworkRule allows TCP connections to one endpoint. It names the host either directly in Host, which may start with one "*." wildcard label, or through FromConfig, the config setting that holds it. A FromConfig setting may hold a Unix socket instead, as "unix:" and an absolute path; see AllowsUnix. A Host rule carries a fixed Port. A FromConfig rule takes its port from Port, from the setting named by PortFromConfig, from the port written in the host setting itself or, last, from DefaultPort. An AnyPublicHost rule names no host: it allows every host on the public internet, on Port or on any port when Port is 0; see AllowsAnyPublicHost.
 type NetworkRule struct {
 	Host           string `json:"host,omitempty"`
 	Port           int    `json:"port,omitempty"`
 	FromConfig     string `json:"from_config,omitempty"`
 	PortFromConfig string `json:"port_from_config,omitempty"`
 	DefaultPort    int    `json:"default_port,omitempty"`
+	// AnyPublicHost allows connections to any public address, for a plugin that reaches hosts its author cannot list. The host decides which addresses are public: it holds a private, local or loopback address to the same approval it asks for any other host's, and never allows a link-local or metadata address.
+	AnyPublicHost bool `json:"any_public_host,omitempty"`
 }
 
 // Manifest is the parsed form of a plugin's marmot-plugin.yaml. The plugin embeds the file and passes it to Serve in ServeConfig.Manifest.
@@ -514,6 +516,11 @@ func (r NetworkRule) Validate() error {
 		}
 	}
 	switch {
+	case r.AnyPublicHost:
+		if r.Host != "" || r.FromConfig != "" || r.PortFromConfig != "" || r.DefaultPort != 0 {
+			return errors.New("an any_public_host rule names no host and takes at most a fixed port; host, from_config, port_from_config and default_port belong to other rules")
+		}
+		return nil
 	case r.Host != "" && r.FromConfig != "":
 		return errors.New("set host or from_config, not both")
 	case r.Host != "":
@@ -539,7 +546,7 @@ func (r NetworkRule) Validate() error {
 		}
 		return nil
 	default:
-		return errors.New("a network rule needs host or from_config")
+		return errors.New("a network rule needs host, from_config or any_public_host")
 	}
 }
 
@@ -601,6 +608,12 @@ func wildcardSuffix(name string) string {
 
 // String renders the rule as it is written in a manifest, on one line.
 func (r NetworkRule) String() string {
+	if r.AnyPublicHost {
+		if r.Port != 0 {
+			return fmt.Sprintf("any_public_host: true, port: %d", r.Port)
+		}
+		return "any_public_host: true"
+	}
 	if r.Host != "" {
 		return fmt.Sprintf("host: %s, port: %d", r.Host, r.Port)
 	}
@@ -617,8 +630,14 @@ func (r NetworkRule) String() string {
 	return strings.Join(parts, ", ")
 }
 
-// covers reports whether every connection other allows is also allowed by r. A from_config rule is only covered by the same rule, because what it allows depends on a config the comparison does not see.
+// covers reports whether every connection other allows is also allowed by r. A from_config rule is only covered by the same rule, because what it allows depends on a config the comparison does not see. An any_public_host rule covers every host rule and any_public_host rule on its port, or on every port when it fixes none, and is covered by nothing else.
 func (r NetworkRule) covers(other NetworkRule) bool {
+	if r.AnyPublicHost {
+		return other.FromConfig == "" && (r.Port == 0 || r.Port == other.Port)
+	}
+	if other.AnyPublicHost {
+		return false
+	}
 	if r.FromConfig != "" || other.FromConfig != "" {
 		return r == other
 	}
@@ -678,7 +697,7 @@ func (p Permissions) Equal(other Permissions) bool {
 
 // PermissionGrowth is what a new version of a plugin asks for beyond what was approved. Hosts show it to the person approving the update and nothing else, so an update that asks for nothing new needs no second look.
 type PermissionGrowth struct {
-	// Network holds the new version's rules that no approved rule covers: a new host, a wider wildcard or another port.
+	// Network holds the new version's rules that no approved rule covers: a new host, a wider wildcard, another port or any public host.
 	Network []NetworkRule `json:"network,omitempty"`
 	// Files holds the new version's file rules that no approved rule covers: another setting, or write access where only reading was approved.
 	Files []FileRule `json:"files,omitempty"`
@@ -741,7 +760,7 @@ func MetaGrowth(approved, next *Meta) PermissionGrowth {
 	return growth
 }
 
-// Allows reports whether the permissions allow a TCP connection to host and port for a plugin running with config, the validated config of the call. Host rules match by name, a "*." rule matching any name under it. A from_config rule matches the hosts its setting holds: a host name or address, "host:port", a URL, several of those separated by commas, or a list of them.
+// Allows reports whether the permissions allow a TCP connection to host and port for a plugin running with config, the validated config of the call. Host rules match by name, a "*." rule matching any name under it. A from_config rule matches the hosts its setting holds: a host name or address, "host:port", a URL, several of those separated by commas, or a list of them. An any_public_host rule names no host, so it never counts here; see AllowsAnyPublicHost.
 func (p Permissions) Allows(config RawConfig, host string, port int) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	if host == "" || port < 1 || port > 65535 {
@@ -777,6 +796,19 @@ func (p Permissions) AllowsName(config RawConfig, host string) bool {
 	return p.impliedAllows(host, 443)
 }
 
+// AllowsAnyPublicHost reports whether an any_public_host rule allows a TCP connection to every public address on port. It holds for public addresses only: a host that relies on it checks every address the name resolves to, refuses a link-local or metadata address and holds a private, local or loopback one to its own approval, as it does for a host a rule names.
+func (p Permissions) AllowsAnyPublicHost(port int) bool {
+	if port < 1 || port > 65535 {
+		return false
+	}
+	return slices.ContainsFunc(p.Network, func(r NetworkRule) bool { return r.AnyPublicHost && (r.Port == 0 || r.Port == port) })
+}
+
+// AnyPublicHost reports whether an any_public_host rule allows connections to public addresses on some port. A host uses it to decide whether to answer a DNS question about a name no other rule covers, leaving out the addresses it would not connect to.
+func (p Permissions) AnyPublicHost() bool {
+	return slices.ContainsFunc(p.Network, func(r NetworkRule) bool { return r.AnyPublicHost })
+}
+
 // unixPrefix marks a config value that names a Unix socket rather than a host.
 const unixPrefix = "unix:"
 
@@ -808,6 +840,9 @@ func (p Permissions) AllowsUnix(config RawConfig, path string) bool {
 }
 
 func (r NetworkRule) allows(config RawConfig, host string, port int) bool {
+	if r.AnyPublicHost {
+		return false
+	}
 	if r.Host != "" {
 		if port != r.Port {
 			return false

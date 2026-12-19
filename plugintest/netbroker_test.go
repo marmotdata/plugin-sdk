@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -197,6 +198,64 @@ func TestBrokeredDialOutsideThePermissionsIsRefused(t *testing.T) {
 	case <-accepted:
 		t.Fatal("the refused connection was opened")
 	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+func TestAllowKeepsAnyPublicHostToPublicAddresses(t *testing.T) {
+	ctx := context.Background()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	accepted := make(chan struct{}, 1)
+	go func() {
+		if conn, err := listener.Accept(); err == nil {
+			accepted <- struct{}{}
+			_ = conn.Close()
+		}
+	}()
+
+	// An any_public_host rule on every port covers the listener's port, but never a loopback address.
+	permissions := pluginsdk.Permissions{Network: []pluginsdk.NetworkRule{{AnyPublicHost: true}}}
+	config := pluginsdk.RawConfig{"dial": listener.Addr().String()}
+	log := &dialLog{next: Allow(permissions, config)}
+	bin := Build(t, "testdata/netplugin").With(pluginsdk.OpenOptions{DialHandler: log.handle})
+
+	_, err = bin.Discover(ctx, config)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "is not allowed by the plugin's permissions")
+	assert.Equal(t, []string{listener.Addr().String()}, log.seen())
+	select {
+	case <-accepted:
+		t.Fatal("the refused connection was opened")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	_, err = Allow(permissions, nil)(ctx, "localhost", 443)
+	require.Error(t, err)
+	assert.Equal(t, codes.PermissionDenied, status.Code(err), "a name that resolves to a loopback address is refused")
+}
+
+func TestPublicAddr(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"192.0.2.10":      true,
+		"8.8.8.8":         true,
+		"2001:4860::8888": true,
+		"::ffff:8.8.8.8":  true,
+		"10.0.0.1":        false,
+		"172.16.0.1":      false,
+		"192.168.1.1":     false,
+		"100.64.0.1":      false,
+		"127.0.0.1":       false,
+		"::1":             false,
+		"169.254.169.254": false,
+		"fe80::1":         false,
+		"fd00:ec2::254":   false,
+		"0.0.0.0":         false,
+		"::":              false,
+		"224.0.0.1":       false,
+		"255.255.255.255": false,
+	} {
+		assert.Equal(t, want, publicAddr(netip.MustParseAddr(addr)), addr)
 	}
 }
 

@@ -16,8 +16,10 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -45,15 +47,35 @@ func (b Binary) With(opts pluginsdk.OpenOptions) Binary {
 //	manifest, _ := pluginsdk.ParseManifest(manifestYAML)
 //	bin := plugintest.Build(t, "..").With(pluginsdk.OpenOptions{DialHandler: plugintest.Allow(manifest.Permissions, config)})
 //
-// It checks names only. A real host also decides which addresses a name may resolve to, and confines the process; this handler does neither, so the plugin under test keeps the network access of the test itself.
+// It checks names only, except for a host no rule names that an any_public_host rule lets through: that host is resolved and connected to only when every address it has is public, as a real host does before its owner approves a private address. A real host also decides which addresses a named host may resolve to, and confines the process; this handler does neither, so the plugin under test keeps the network access of the test itself.
 func Allow(permissions pluginsdk.Permissions, config pluginsdk.RawConfig) pluginsdk.DialHandler {
 	return func(ctx context.Context, host string, port int) (net.Conn, error) {
-		if !permissions.Allows(config, host, port) {
-			return nil, status.Errorf(codes.PermissionDenied, "connection to %s:%d is not allowed by the plugin's permissions; add it to permissions.network in marmot-plugin.yaml", host, port)
-		}
 		var dialer net.Dialer
-		return dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+		if permissions.Allows(config, host, port) {
+			return dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+		}
+		refused := status.Errorf(codes.PermissionDenied, "connection to %s:%d is not allowed by the plugin's permissions; add it to permissions.network in marmot-plugin.yaml", host, port)
+		if !permissions.AllowsAnyPublicHost(port) {
+			return nil, refused
+		}
+		addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		if err != nil {
+			return nil, status.Errorf(codes.Unavailable, "could not resolve %s: %v", host, err)
+		}
+		if len(addrs) == 0 || slices.ContainsFunc(addrs, func(addr netip.Addr) bool { return !publicAddr(addr) }) {
+			return nil, refused
+		}
+		return dialer.DialContext(ctx, "tcp", netip.AddrPortFrom(addrs[0].Unmap(), uint16(port)).String()) //nolint:gosec // G115: AllowsAnyPublicHost holds only for ports from 1 to 65535
 	}
+}
+
+// sharedAddressSpace is the carrier-grade NAT range, which is not reachable from the public internet.
+var sharedAddressSpace = netip.MustParsePrefix("100.64.0.0/10")
+
+// publicAddr reports whether an address is on the public internet: global unicast, outside the private, shared and loopback ranges.
+func publicAddr(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	return addr.IsGlobalUnicast() && !addr.IsPrivate() && !addr.IsLoopback() && !sharedAddressSpace.Contains(addr)
 }
 
 // Build compiles the plugin main package in pkgDir into a temporary
