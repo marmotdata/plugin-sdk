@@ -2,8 +2,11 @@ package plugintest
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	pluginsdk "github.com/marmotdata/plugin-sdk"
@@ -121,7 +124,7 @@ func TestToolRoundTrip(t *testing.T) {
 	meta, err := bin.Meta(ctx)
 	require.NoError(t, err)
 	assert.True(t, meta.SupportsTools, "Serve must detect the Toolset")
-	require.Len(t, meta.Tools, 2)
+	require.Len(t, meta.Tools, 3)
 	assert.Equal(t, pluginsdk.ManifestDigest(meta.Tools), meta.ToolsDigest)
 
 	req := pluginsdk.ToolRequest{
@@ -195,6 +198,31 @@ func TestToolRequestsAreCheckedBeforeThePlugin(t *testing.T) {
 			assert.Equal(t, codes.InvalidArgument, status.Code(err))
 		})
 	}
+}
+
+func TestLongStringParamRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	bin := Build(t, "testdata/toolplugin")
+	config := pluginsdk.RawConfig{"state_file": filepath.Join(t.TempDir(), "counter.json")}
+
+	meta, err := bin.Meta(ctx)
+	require.NoError(t, err)
+	i := slices.IndexFunc(meta.Tools, func(s pluginsdk.ToolSpec) bool { return s.Name == "write_note" })
+	require.GreaterOrEqual(t, i, 0)
+	assert.Equal(t, pluginsdk.MaxLongStringParamLength, meta.Tools[i].Params[0].MaxLength, "the declared bound crosses the wire")
+
+	page := strings.Repeat("A line of the page.\n", pluginsdk.MaxLongStringParamLength/20)
+	page += strings.Repeat("x", pluginsdk.MaxLongStringParamLength-len(page))
+	require.Len(t, page, pluginsdk.MaxLongStringParamLength)
+	req := pluginsdk.ToolRequest{Tool: "write_note", Params: map[string]any{"text": page}, Identity: "user:alice", Origin: "task_run:1"}
+	plan, err := bin.PlanTool(ctx, config, req)
+	require.NoError(t, err)
+	assert.Equal(t, fmt.Sprintf("text=%d bytes", pluginsdk.MaxLongStringParamLength), plan.Summary, "the whole value reaches the plugin")
+
+	req.Params = map[string]any{"text": page + "x"}
+	_, err = bin.PlanTool(ctx, config, req)
+	require.Error(t, err)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err), "a value over the declared bound is refused before the plugin")
 }
 
 func TestToolsUnsupported(t *testing.T) {

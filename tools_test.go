@@ -98,7 +98,7 @@ func TestValidateManifest(t *testing.T) {
 		"irreversible at lowest risk": func(s *ToolSpec) { s.Reversibility, s.Inverse, s.Risk = ReversibilityIrreversible, "", RiskBounded },
 		"unknown reversibility":       func(s *ToolSpec) { s.Reversibility = "maybe" },
 		"unbounded string":            func(s *ToolSpec) { s.Params[1].MaxLength = 0 },
-		"string longer than the cap":  func(s *ToolSpec) { s.Params[1].MaxLength = MaxStringParamLength + 1 },
+		"string longer than the cap":  func(s *ToolSpec) { s.Params[1].MaxLength = MaxLongStringParamLength + 1 },
 		"bad pattern":                 func(s *ToolSpec) { s.Params[1].Pattern = "(" },
 		"int with string bounds":      func(s *ToolSpec) { s.Params[2].MaxLength = 3 },
 		"min above max":               func(s *ToolSpec) { s.Params[2].Min = 30 },
@@ -222,6 +222,46 @@ func TestMultilineParams(t *testing.T) {
 		s.Params[1].Multiline = true
 		return s
 	}()}), "multiline is part of the manifest")
+}
+
+func TestStringParamLengths(t *testing.T) {
+	assert.Equal(t, 1024, MaxStringParamLength, "the usual bound, which existing plugins declare, is unchanged")
+	assert.Equal(t, 64<<10, MaxLongStringParamLength)
+
+	withText := func(maxLength int) ToolSpec {
+		spec := scaleSpec()
+		spec.Params = append(spec.Params, ToolParam{Name: "text", Description: "Page text", Type: ParamString, MaxLength: maxLength, Multiline: true})
+		return spec
+	}
+	params := func(text string) map[string]any {
+		return map[string]any{"kind": "deployment", "name": "api", "replicas": int64(2), "text": text}
+	}
+
+	usual := withText(MaxStringParamLength)
+	require.NoError(t, ValidateManifest([]ToolSpec{usual}))
+	assert.NoError(t, ValidateParams(usual, params(strings.Repeat("x", MaxStringParamLength))))
+	assert.Error(t, ValidateParams(usual, params(strings.Repeat("x", MaxStringParamLength+1))), "a parameter declaring the usual bound still refuses one byte more")
+
+	long := withText(MaxLongStringParamLength)
+	require.NoError(t, ValidateManifest([]ToolSpec{long}), "a tool may declare the long bound")
+	assert.NoError(t, ValidateParams(long, params(strings.Repeat("line\n", MaxLongStringParamLength/5)+"x")))
+	assert.Error(t, ValidateParams(long, params(strings.Repeat("x", MaxLongStringParamLength+1))), "a value over the declared bound is refused")
+
+	middle := withText(4000)
+	require.NoError(t, ValidateManifest([]ToolSpec{middle}))
+	assert.Error(t, ValidateParams(middle, params(strings.Repeat("x", 4001))), "the declared bound applies, not the ceiling")
+
+	err := ValidateManifest([]ToolSpec{withText(MaxLongStringParamLength + 1)})
+	require.Error(t, err, "a bound over the ceiling is refused")
+	assert.Contains(t, err.Error(), "max_length must be between 1 and 65536")
+
+	assert.NotEqual(t, ManifestDigest([]ToolSpec{usual}), ManifestDigest([]ToolSpec{long}), "the bound is part of the manifest, so raising it changes the digest")
+
+	// A trigger's strings keep their own, shorter ceiling.
+	assert.NoError(t, validateParamSpecs([]ToolParam{{Name: "expr", Description: "x", Type: ParamString, MaxLength: MaxTriggerStringParamLength}}, true))
+	err = validateParamSpecs([]ToolParam{{Name: "expr", Description: "x", Type: ParamString, MaxLength: MaxTriggerStringParamLength + 1}}, true)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "max_length must be between 1 and 4096")
 }
 
 func TestTriggerParamsAreNeverMultiline(t *testing.T) {

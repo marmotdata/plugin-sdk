@@ -57,6 +57,12 @@ The `gcp` sign-in allows `sts.googleapis.com`, `iamcredentials.googleapis.com` a
 `azure` sign-in allows `login.microsoftonline.com`, `login.microsoftonline.us` and `login.chinacloudapi.cn`.
 Neither takes any other key.
 
+A host that carries tool requests checks each one with `CheckToolRequest` before it plans, stores or forwards
+it, which holds every string parameter to the `MaxLength` its manifest declares. That bound is up to
+`MaxLongStringParamLength` (64 KiB) for a tool that writes a document, so request, storage and display limits on
+the host's side must fit a value that long. The manifest digest covers the bound, so a plugin that raises it is
+reviewed again.
+
 ## Protocol
 
 The handshake pins `ProtocolVersion`, which is 1, and hosts refuse plugins built against another version. Bump it

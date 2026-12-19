@@ -111,9 +111,11 @@ const MaxListParamItems = 64
 // flood the host and a host never mistakes a cut-off answer for a whole one.
 const MaxReadOutputBytes = 256 << 10
 
-// MaxStringParamLength caps every string tool parameter, whatever its
-// MaxLength, so no parameter can carry a payload.
+// MaxStringParamLength is the MaxLength most string tool parameters declare, and caps every enum value. A parameter that carries a document, such as the page a tool writes, may declare up to MaxLongStringParamLength instead.
 const MaxStringParamLength = 1024
+
+// MaxLongStringParamLength is the most a tool's string parameter may declare as its MaxLength. Every layer between a caller and the plugin holds a value to the MaxLength its manifest declares, and the manifest digest covers that bound, so raising it is a change a host reviews again.
+const MaxLongStringParamLength = 64 << 10
 
 // MaxTriggerStringParamLength caps a string trigger parameter, which may
 // hold an expression the runner's operator wrote, such as a CEL condition.
@@ -139,9 +141,7 @@ type ToolSpec struct {
 	Inverse string `json:"inverse,omitempty"`
 }
 
-// ToolParam declares one typed, bounded parameter. An int needs Min and
-// Max, a string needs MaxLength and may set Pattern, which must match the
-// whole value, and an enum needs Enum.
+// ToolParam declares one typed, bounded parameter. An int needs Min and Max, a string needs MaxLength and may set Pattern, which must match the whole value, and an enum needs Enum. A tool's string takes a MaxLength of at most MaxLongStringParamLength and a trigger's at most MaxTriggerStringParamLength.
 type ToolParam struct {
 	Name        string    `json:"name"`
 	Description string    `json:"description"`
@@ -338,18 +338,16 @@ func validateSpec(spec ToolSpec, names map[string]bool) error {
 	return validateParamSpecs(spec.Params, false)
 }
 
-// validateParamSpecs checks declared parameters. Lists, and strings up to
-// MaxTriggerStringParamLength, are allowed only when trigger is set: a
-// trigger's parameters come from the runner's own policy, never from
-// Marmot, and one may carry an expression the operator wrote.
+// validateParamSpecs checks declared parameters. Lists are allowed only when trigger is set: a trigger's parameters come from the runner's own policy, never from Marmot, and one may carry an expression the operator wrote. A tool's string may be as long as MaxLongStringParamLength, for a document it writes, and a trigger's as long as MaxTriggerStringParamLength.
 func validateParamSpecs(params []ToolParam, trigger bool) error {
+	maxLength := MaxLongStringParamLength
+	if trigger {
+		maxLength = MaxTriggerStringParamLength
+	}
 	seen := make(map[string]bool, len(params))
 	for _, p := range params {
 		if !trigger && (p.Type == ParamEnumList || p.Type == ParamStringList) {
 			return fmt.Errorf("parameter %q: a tool takes scalar parameters only", p.Name)
-		}
-		if !trigger && p.MaxLength > MaxStringParamLength {
-			return fmt.Errorf("parameter %q: max_length must be between 1 and %d", p.Name, MaxStringParamLength)
 		}
 		if p.Multiline && (trigger || p.Type != ParamString) {
 			return fmt.Errorf("parameter %q: only a tool's string parameter may be multiline", p.Name)
@@ -361,14 +359,14 @@ func validateParamSpecs(params []ToolParam, trigger bool) error {
 			return fmt.Errorf("parameter %q is declared twice", p.Name)
 		}
 		seen[p.Name] = true
-		if err := validateParamSpec(p); err != nil {
+		if err := validateParamSpec(p, maxLength); err != nil {
 			return fmt.Errorf("parameter %q: %w", p.Name, err)
 		}
 	}
 	return nil
 }
 
-func validateParamSpec(p ToolParam) error {
+func validateParamSpec(p ToolParam, maxLength int) error {
 	if p.Description == "" {
 		return fmt.Errorf("description is required")
 	}
@@ -385,7 +383,7 @@ func validateParamSpec(p ToolParam) error {
 		if p.Type == ParamStringList {
 			elem.Type = ParamString
 		}
-		return validateParamSpec(elem)
+		return validateParamSpec(elem, maxLength)
 	}
 	if p.MaxItems != 0 {
 		return fmt.Errorf("max_items applies to list parameters only")
@@ -399,8 +397,8 @@ func validateParamSpec(p ToolParam) error {
 		if intBounds || len(p.Enum) > 0 {
 			return fmt.Errorf("a string takes max_length and pattern only")
 		}
-		if p.MaxLength < 1 || p.MaxLength > MaxTriggerStringParamLength {
-			return fmt.Errorf("max_length must be between 1 and %d", MaxStringParamLength)
+		if p.MaxLength < 1 || p.MaxLength > maxLength {
+			return fmt.Errorf("max_length must be between 1 and %d", maxLength)
 		}
 		if p.Pattern != "" {
 			if _, err := regexp.Compile(p.Pattern); err != nil {

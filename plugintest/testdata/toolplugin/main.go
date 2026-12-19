@@ -68,6 +68,18 @@ func (s *Source) Tools() []pluginsdk.ToolSpec {
 			Reversibility: pluginsdk.ReversibilitySelfHealing,
 			Risk:          pluginsdk.RiskBounded,
 		},
+		{
+			Name:          "write_note",
+			Version:       1,
+			Title:         "Write note",
+			Description:   "Plans writing a note as long as a page",
+			Targets:       []pluginsdk.TargetKind{"test/counter"},
+			Reversibility: pluginsdk.ReversibilitySelfHealing,
+			Risk:          pluginsdk.RiskBounded,
+			Params: []pluginsdk.ToolParam{
+				{Name: "text", Description: "The note", Type: pluginsdk.ParamString, Required: true, MaxLength: pluginsdk.MaxLongStringParamLength, Multiline: true},
+			},
+		},
 	}
 }
 
@@ -75,6 +87,9 @@ func (s *Source) PlanTool(_ context.Context, raw pluginsdk.RawConfig, req plugin
 	st, err := load(raw)
 	if err != nil {
 		return nil, err
+	}
+	if req.Tool == "write_note" {
+		return &pluginsdk.ToolPlan{Target: "counter", TargetKind: "test/counter", Summary: fmt.Sprintf("text=%d bytes", len(req.StringParam("text"))), Precondition: strconv.Itoa(st.Version)}, nil
 	}
 	count, _ := req.IntParam("count")
 	return &pluginsdk.ToolPlan{
