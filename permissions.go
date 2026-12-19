@@ -381,7 +381,7 @@ func (r FileRule) covers(other FileRule) bool {
 	return r.FromConfig == other.FromConfig && (r.Writable() || !other.Writable())
 }
 
-// NetworkRule allows TCP connections to one endpoint. It names the host either directly in Host, which may start with one "*." wildcard label, or through FromConfig, the config setting that holds it. A FromConfig setting may hold a Unix socket instead, as "unix:" and an absolute path; see AllowsUnix. A Host rule carries a fixed Port. A FromConfig rule takes its port from Port, from the setting named by PortFromConfig, from the port written in the host setting itself or, last, from DefaultPort. An AnyPublicHost rule names no host: it allows every host on the public internet, on Port or on any port when Port is 0; see AllowsAnyPublicHost.
+// NetworkRule allows TCP connections to one endpoint. It names the host either directly in Host, which may start with one "*." wildcard label, or through FromConfig, the config setting that holds it. A FromConfig setting may hold a Unix socket instead, as "unix:" and an absolute path; see AllowsUnix. A Host rule carries a fixed Port. A FromConfig rule takes its port from Port, from the setting named by PortFromConfig, from the port written in the host setting itself, from the well-known port of the setting's URL scheme (80 for http and ws, 443 for https and wss) or, last, from DefaultPort. An AnyPublicHost rule names no host: it allows every host on the public internet, on Port or on any port when Port is 0; see AllowsAnyPublicHost.
 type NetworkRule struct {
 	Host           string `json:"host,omitempty"`
 	Port           int    `json:"port,omitempty"`
@@ -962,7 +962,7 @@ func configEndpoints(config RawConfig, key string) []configEndpoint {
 	return endpoints
 }
 
-// defaultSchemePorts are the ports of the URL schemes whose port is commonly left out.
+// defaultSchemePorts are the ports of the URL schemes whose port is commonly left out; a URL with another scheme and no port falls back to the rule's DefaultPort.
 var defaultSchemePorts = map[string]int{"https": 443, "http": 80, "wss": 443, "ws": 80}
 
 func parseEndpoint(value string) (configEndpoint, bool) {

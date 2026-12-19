@@ -236,6 +236,43 @@ func TestMetaGrowthFollowsToolAndTriggerDigests(t *testing.T) {
 	assert.Equal(t, PermissionGrowth{Network: []NetworkRule{{Host: "db.example.com", Port: 443}}}, growth)
 }
 
+func TestPermissionsAllows_FromConfigPortOrder(t *testing.T) {
+	// A from_config rule takes its port from port, then port_from_config, then the port written in the value, then the port of the value's URL scheme and last default_port.
+	rule := NetworkRule{FromConfig: "url", DefaultPort: 8443}
+	ports := func(r NetworkRule, config RawConfig, host string) []int {
+		var allowed []int
+		for _, port := range []int{80, 443, 3000, 5432, 8443, 9000} {
+			if (Permissions{Network: []NetworkRule{r}}).Allows(config, host, port) {
+				allowed = append(allowed, port)
+			}
+		}
+		return allowed
+	}
+
+	cases := []struct {
+		name   string
+		rule   NetworkRule
+		config RawConfig
+		want   []int
+	}{
+		{"an http URL uses 80", rule, RawConfig{"url": "http://wiki.example.com"}, []int{80}},
+		{"an https URL uses 443", rule, RawConfig{"url": "https://wiki.example.com/path"}, []int{443}},
+		{"a ws URL uses 80", rule, RawConfig{"url": "ws://wiki.example.com"}, []int{80}},
+		{"a wss URL uses 443", rule, RawConfig{"url": "WSS://wiki.example.com"}, []int{443}},
+		{"a URL's own port wins over its scheme's", rule, RawConfig{"url": "http://wiki.example.com:3000"}, []int{3000}},
+		{"a bare host falls back to default_port", rule, RawConfig{"url": "wiki.example.com"}, []int{8443}},
+		{"a scheme without a well-known port falls back to default_port", rule, RawConfig{"url": "postgres://wiki.example.com/db"}, []int{8443}},
+		{"port_from_config wins over the scheme", NetworkRule{FromConfig: "url", PortFromConfig: "port", DefaultPort: 8443}, RawConfig{"url": "http://wiki.example.com", "port": 9000}, []int{9000}},
+		{"an unset port_from_config leaves the scheme", NetworkRule{FromConfig: "url", PortFromConfig: "port", DefaultPort: 8443}, RawConfig{"url": "http://wiki.example.com"}, []int{80}},
+		{"an explicit port wins over everything", NetworkRule{FromConfig: "url", Port: 5432}, RawConfig{"url": "http://wiki.example.com:3000"}, []int{5432}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, ports(tc.rule, tc.config, "wiki.example.com"))
+		})
+	}
+}
+
 func TestPermissionsAllows(t *testing.T) {
 	permissions := Permissions{Network: []NetworkRule{
 		{Host: "*.snowflakecomputing.com", Port: 443},
