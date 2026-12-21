@@ -16,6 +16,8 @@ type Config struct {
 
 	Name     string `json:"name" validate:"required"`
 	Greeting string `json:"greeting" default:"hello"`
+	// AttachOnly marks the asset attach-only, for the round trip of that flag.
+	AttachOnly bool `json:"attach_only"`
 }
 
 type Source struct {
@@ -51,6 +53,7 @@ func (s *Source) Discover(_ context.Context, _ pluginsdk.RawConfig) (*pluginsdk.
 			Metadata: map[string]interface{}{
 				"greeting": s.config.Greeting,
 			},
+			AttachOnly: s.config.AttachOnly,
 		}},
 		GlossaryTerms: []pluginsdk.GlossaryTerm{{
 			Name:         "Gross revenue",

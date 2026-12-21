@@ -249,3 +249,17 @@ func TestGlossaryTermLinksRoundTrip(t *testing.T) {
 	assert.Equal(t, []string{"Net revenue"}, term.RelatedTerms)
 	assert.Equal(t, []string{"mrn://asset/table/echo/orders"}, term.AssetMRNs)
 }
+
+// The attach-only flag crosses the process boundary as JSON, so it is checked against a built plugin, set and unset.
+func TestAssetAttachOnlyRoundTrip(t *testing.T) {
+	bin := Build(t, "testdata/echoplugin")
+	attached, err := bin.Discover(context.Background(), pluginsdk.RawConfig{"name": "orders", "attach_only": true})
+	require.NoError(t, err)
+	require.Len(t, attached.Assets, 1)
+	assert.True(t, attached.Assets[0].AttachOnly)
+
+	plain, err := bin.Discover(context.Background(), pluginsdk.RawConfig{"name": "orders"})
+	require.NoError(t, err)
+	require.Len(t, plain.Assets, 1)
+	assert.False(t, plain.Assets[0].AttachOnly)
+}
