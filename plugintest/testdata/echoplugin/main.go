@@ -52,6 +52,12 @@ func (s *Source) Discover(_ context.Context, _ pluginsdk.RawConfig) (*pluginsdk.
 				"greeting": s.config.Greeting,
 			},
 		}},
+		GlossaryTerms: []pluginsdk.GlossaryTerm{{
+			Name:         "Gross revenue",
+			Definition:   "Revenue before deductions.",
+			RelatedTerms: []string{"Net revenue"},
+			AssetMRNs:    []string{"mrn://asset/table/echo/" + name},
+		}},
 	}, nil
 }
 

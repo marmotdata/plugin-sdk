@@ -238,3 +238,14 @@ func TestToolsUnsupported(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, codes.Unimplemented, status.Code(err))
 }
+
+// A glossary term's links cross the process boundary as JSON, so they are checked against a built plugin.
+func TestGlossaryTermLinksRoundTrip(t *testing.T) {
+	bin := Build(t, "testdata/echoplugin")
+	result, err := bin.Discover(context.Background(), pluginsdk.RawConfig{"name": "orders"})
+	require.NoError(t, err)
+	require.Len(t, result.GlossaryTerms, 1)
+	term := result.GlossaryTerms[0]
+	assert.Equal(t, []string{"Net revenue"}, term.RelatedTerms)
+	assert.Equal(t, []string{"mrn://asset/table/echo/orders"}, term.AssetMRNs)
+}
