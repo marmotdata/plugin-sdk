@@ -174,6 +174,28 @@ func TestToolRoundTrip(t *testing.T) {
 	assert.NotEmpty(t, result.Warnings)
 }
 
+func TestToolOriginsRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	bin := Build(t, "testdata/toolplugin")
+
+	for _, kind := range []pluginsdk.OriginKind{pluginsdk.OriginTaskRun, pluginsdk.OriginChatTurn, pluginsdk.OriginMCPCall} {
+		t.Run(string(kind), func(t *testing.T) {
+			config := pluginsdk.RawConfig{"state_file": filepath.Join(t.TempDir(), "counter.json")}
+			origin := pluginsdk.ToolOrigin{Kind: kind, ID: "1234"}.String()
+			req := pluginsdk.ToolRequest{Tool: "set_count", Params: map[string]any{"count": 7}, Identity: "user:alice", Origin: origin}
+
+			plan, err := bin.PlanTool(ctx, config, req)
+			require.NoError(t, err)
+			assert.Equal(t, "dry_run=true origin="+string(kind)+":1234 identity=user:alice", plan.Summary)
+
+			req.Precondition = plan.Precondition
+			result, err := bin.ExecuteTool(ctx, config, req)
+			require.NoError(t, err)
+			assert.Equal(t, "dry_run=false origin="+string(kind)+":1234 identity=user:alice", result.Summary)
+		})
+	}
+}
+
 func TestToolRequestsAreCheckedBeforeThePlugin(t *testing.T) {
 	ctx := context.Background()
 	bin := Build(t, "testdata/toolplugin")
@@ -188,6 +210,10 @@ func TestToolRequestsAreCheckedBeforeThePlugin(t *testing.T) {
 		"no origin":        func(r *pluginsdk.ToolRequest) { r.Origin = "" },
 		"no identity":      func(r *pluginsdk.ToolRequest) { r.Identity = "" },
 		"header injection": func(r *pluginsdk.ToolRequest) { r.Origin = "task_run:1\r\nX-Evil: 1" },
+		"unknown origin":   func(r *pluginsdk.ToolRequest) { r.Origin = "task:1" },
+		"origin case":      func(r *pluginsdk.ToolRequest) { r.Origin = "Chat_turn:1" },
+		"empty origin id":  func(r *pluginsdk.ToolRequest) { r.Origin = "chat_turn:" },
+		"space in origin":  func(r *pluginsdk.ToolRequest) { r.Origin = "mcp_call:1 2" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

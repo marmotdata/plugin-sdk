@@ -15,13 +15,7 @@ import (
 	"unicode/utf8"
 )
 
-// Toolset is an optional Source extension for plugins that let Marmot tasks
-// read and change the systems they catalogue. Tools are what a task may do
-// through the plugin, and only a task run may ask for one: every request
-// names its run in Origin. Tools are typed and allow-listed: the manifest
-// Tools returns is the whole of what the plugin can do, a caller only
-// picks one and fills its declared parameters, and there is never a
-// free-form command.
+// Toolset is an optional Source extension for plugins that let Marmot read and change the systems they catalogue. A task run, a chat turn or an MCP call may ask for a tool, and every request names which one in Origin. Tools are typed and allow-listed: the manifest Tools returns is the whole of what the plugin can do, a caller only picks one and fills its declared parameters, and there is never a free-form command.
 //
 // Tools runs once, when Serve starts, and must return the same manifest on
 // every call: hosts pin it by ManifestDigest, so a manifest that varied with
@@ -170,10 +164,7 @@ type ToolRequest struct {
 	// Identity is the acting principal's audit subject, such as
 	// "user:alice@example.com".
 	Identity string `json:"identity"`
-	// Origin is the task run that asked for the tool, as
-	// TaskRunOrigin followed by the run's id, such as "task_run:<uuid>".
-	// The plugin stamps it on every change and call it makes, so a change
-	// in the target system can be traced back to the run that made it.
+	// Origin is what asked for the tool, as an OriginKind, a colon and an id, such as "task_run:<uuid>" or "chat_turn:<uuid>". The plugin stamps it on every change and call it makes, so a change in the target system can be traced back to what asked for it. ParseOrigin reads it, and ToolOrigin.Label words it for people.
 	Origin string `json:"origin"`
 	// Precondition is the token from the ToolPlan being executed.
 	// ExecuteTool refuses to run without one, and the plugin refuses
@@ -674,16 +665,73 @@ func checkStamp(field, v string, required bool) error {
 	return nil
 }
 
-// TaskRunOrigin prefixes the Origin of every tool request: tools are
-// only ever asked for by a task run.
+// TaskRunOrigin prefixes the Origin of a tool request made by a task run. Requests from chat and MCP have their own kinds, so read an origin with ParseOrigin rather than by trimming this prefix.
 const TaskRunOrigin = "task_run:"
 
-// CheckToolRequest is everything Serve checks before a plugin sees a
-// request: the tool is in the manifest, its parameters validate, and it
-// carries an identity and a task run origin. Executing a write also needs a
-// precondition and must not ask for a dry run. A read is never planned,
-// since it has nothing to preview, and needs no precondition, since it
-// changes no state that one could bind. Hosts can call it to refuse early.
+// OriginKind says what asked for a tool.
+type OriginKind string
+
+const (
+	// OriginTaskRun is a run of a Marmot task.
+	OriginTaskRun OriginKind = "task_run"
+	// OriginChatTurn is one turn of a conversation with Ask Marmot.
+	OriginChatTurn OriginKind = "chat_turn"
+	// OriginMCPCall is one tool call from a client of Marmot's MCP server.
+	OriginMCPCall OriginKind = "mcp_call"
+)
+
+// ToolOrigin is a ToolRequest's Origin taken apart.
+type ToolOrigin struct {
+	Kind OriginKind
+	ID   string
+}
+
+// ParseOrigin reads a ToolRequest's Origin. It refuses an unknown kind, an empty id and anything that is not printable ASCII without spaces.
+func ParseOrigin(s string) (ToolOrigin, error) {
+	if err := checkStamp("origin", s, true); err != nil {
+		return ToolOrigin{}, err
+	}
+	kind, id, _ := strings.Cut(s, ":")
+	o := ToolOrigin{Kind: OriginKind(kind), ID: id}
+	switch o.Kind {
+	case OriginTaskRun, OriginChatTurn, OriginMCPCall:
+		if id != "" {
+			return o, nil
+		}
+	}
+	return ToolOrigin{}, fmt.Errorf("origin %q is not a task run, chat turn or MCP call: it must be %s:<id>, %s:<id> or %s:<id>", s, OriginTaskRun, OriginChatTurn, OriginMCPCall)
+}
+
+// String returns the origin as ToolRequest carries it.
+func (o ToolOrigin) String() string {
+	return string(o.Kind) + ":" + o.ID
+}
+
+// Label words the origin for people, such as "a Marmot task (run <id>)", for text a plugin leaves in another system. The id has no spaces, line breaks or control characters but may hold any other ASCII punctuation, so escape the label for the system it is written to. An origin ParseOrigin would refuse is only "Marmot".
+func (o ToolOrigin) Label() string {
+	if _, err := ParseOrigin(o.String()); err != nil {
+		return "Marmot"
+	}
+	switch o.Kind {
+	case OriginTaskRun:
+		return "a Marmot task (run " + o.ID + ")"
+	case OriginChatTurn:
+		return "Ask Marmot (turn " + o.ID + ")"
+	case OriginMCPCall:
+		return "a Marmot MCP client (call " + o.ID + ")"
+	}
+	return "Marmot"
+}
+
+// RunID returns the task run's id, or "" when something other than a task run asked for the tool.
+func (o ToolOrigin) RunID() string {
+	if o.Kind != OriginTaskRun {
+		return ""
+	}
+	return o.ID
+}
+
+// CheckToolRequest is everything Serve checks before a plugin sees a request: the tool is in the manifest, its parameters validate, and it carries an identity and an origin ParseOrigin accepts. Executing a write also needs a precondition and must not ask for a dry run. A read is never planned, since it has nothing to preview, and needs no precondition, since it changes no state that one could bind. Hosts can call it to refuse early.
 func CheckToolRequest(specs []ToolSpec, req ToolRequest, execute bool) (ToolSpec, error) {
 	i := slices.IndexFunc(specs, func(s ToolSpec) bool { return s.Name == req.Tool })
 	if i < 0 {
@@ -694,11 +742,8 @@ func CheckToolRequest(specs []ToolSpec, req ToolRequest, execute bool) (ToolSpec
 	if err := checkStamp("identity", req.Identity, true); err != nil {
 		return spec, err
 	}
-	if err := checkStamp("origin", req.Origin, true); err != nil {
+	if _, err := ParseOrigin(req.Origin); err != nil {
 		return spec, err
-	}
-	if !strings.HasPrefix(req.Origin, TaskRunOrigin) || len(req.Origin) == len(TaskRunOrigin) {
-		return spec, fmt.Errorf("origin %q is not a task run: tools are only run by tasks, as %s<id>", req.Origin, TaskRunOrigin)
 	}
 	if !execute && spec.ReadOnly() {
 		return spec, fmt.Errorf("%s only reads: execute it directly, there is nothing to plan", spec.Name)

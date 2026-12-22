@@ -173,6 +173,64 @@ func TestCheckToolRequest(t *testing.T) {
 	}
 }
 
+func TestToolOrigins(t *testing.T) {
+	specs := []ToolSpec{scaleSpec()}
+	check := func(origin string) error {
+		_, err := CheckToolRequest(specs, ToolRequest{
+			Tool:     "scale",
+			Params:   map[string]any{"kind": "deployment", "name": "api", "replicas": 2},
+			Identity: "user:alice",
+			Origin:   origin,
+		}, false)
+		return err
+	}
+
+	accepted := []struct {
+		origin, label, runID string
+		want                 ToolOrigin
+	}{
+		{TaskRunOrigin + "6f1c-42", "a Marmot task (run 6f1c-42)", "6f1c-42", ToolOrigin{OriginTaskRun, "6f1c-42"}},
+		{"chat_turn:6f1c-42", "Ask Marmot (turn 6f1c-42)", "", ToolOrigin{OriginChatTurn, "6f1c-42"}},
+		{"mcp_call:6f1c-42", "a Marmot MCP client (call 6f1c-42)", "", ToolOrigin{OriginMCPCall, "6f1c-42"}},
+	}
+	for _, tc := range accepted {
+		t.Run(tc.origin, func(t *testing.T) {
+			require.NoError(t, check(tc.origin))
+			got, err := ParseOrigin(tc.origin)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.origin, got.String())
+			assert.Equal(t, tc.label, got.Label())
+			assert.Equal(t, tc.runID, got.RunID())
+		})
+	}
+
+	for _, origin := range []string{
+		"task_run", "task_run:", "chat_turn:", "mcp_call:", ":1", "task:1", "console:1", "Task_run:1", "CHAT_TURN:1", "mcp_Call:1", "xtask_run:1",
+	} {
+		t.Run("refused "+origin, func(t *testing.T) {
+			_, err := ParseOrigin(origin)
+			require.Error(t, err)
+			for _, kind := range []string{"task_run:<id>", "chat_turn:<id>", "mcp_call:<id>"} {
+				assert.Contains(t, err.Error(), kind)
+			}
+			assert.Error(t, check(origin))
+		})
+	}
+
+	for _, kind := range []OriginKind{OriginTaskRun, OriginChatTurn, OriginMCPCall} {
+		for _, id := range []string{"a b", " 1", "1\r\nX-Evil: 1", "1\n", "1\t", "1\x00", "1\u2028", "é", strings.Repeat("a", maxStampLength)} {
+			o := ToolOrigin{Kind: kind, ID: id}
+			_, err := ParseOrigin(o.String())
+			require.Error(t, err, "%q", o)
+			require.Error(t, check(o.String()), "%q", o)
+			assert.Equal(t, "Marmot", o.Label(), "a label never carries an id that would be refused")
+		}
+	}
+	assert.Equal(t, "Marmot", ToolOrigin{}.Label())
+	assert.Equal(t, "Marmot", ToolOrigin{Kind: "console", ID: "1"}.Label())
+}
+
 func TestCheckUndo(t *testing.T) {
 	specs := []ToolSpec{scaleSpec()}
 	result := &ToolResult{Undo: &ToolRequest{
