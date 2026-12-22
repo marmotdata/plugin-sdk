@@ -21,8 +21,7 @@ type ServeConfig struct {
 	Manifest []byte
 }
 
-// Serve hands the plugin over to go-plugin and blocks until the host
-// disconnects. Call it from the plugin's main function:
+// Serve hands the plugin over to go-plugin and blocks until the host shuts the plugin down or dies. When the host dies the context of every call in flight is cancelled, the calls have five seconds to return and Serve then returns so the process can exit; main has two more seconds before the process is ended. Call it from the plugin's main function:
 //
 //	func main() {
 //	    pluginsdk.Serve(&pluginsdk.ServeConfig{
@@ -53,12 +52,18 @@ func Serve(config *ServeConfig) {
 		JSONFormat: true,
 	})
 
+	grpcServer := goplugin.DefaultGRPCServer
+	if watch := newHostWatch(); watch != nil {
+		grpcServer = watch.newServer
+		defer watch.served()
+	}
+
 	goplugin.Serve(&goplugin.ServeConfig{
 		HandshakeConfig: Handshake,
 		Plugins: map[string]goplugin.Plugin{
 			PluginSetName: &sourcePlugin{meta: config.Meta, source: config.Source},
 		},
-		GRPCServer: goplugin.DefaultGRPCServer,
+		GRPCServer: grpcServer,
 		Logger:     logger,
 	})
 }

@@ -41,6 +41,17 @@ audience `DeriveAudience` gives for the config of the call, only when the plugin
 `workload_identity` and cover that server, and refuse every other request. `Meta.HasHostCapability(HostCapabilityIdentity)`
 says whether the plugin's SDK asks at all.
 
+A plugin ends on its own when its host dies, including when the host is killed and can clean nothing up. The host
+sends nothing for this. go-plugin gives the plugin two pipes for its standard output and standard error, and the
+operating system closes the host's ends of them with the host. The plugin stops once both pipes have no reader and
+no gRPC connection is open: calls in flight are cancelled and have five seconds to return. A paused or busy host
+keeps its pipes, so its plugins keep running. The check works on Linux, macOS and Windows and has these limits:
+
+- A custom `Cmd` must hand the plugin the standard output and standard error it was started with. A launcher that
+  reads them itself and passes the text on keeps the plugin alive for as long as the launcher runs.
+- A plugin whose standard output or standard error is a file, a terminal or a socket is never stopped this way.
+- A plugin built with an SDK from before this check outlives its host, unless it runs in brokered mode.
+
 A plugin that declares no manifest runs as it did before manifests existed. For one that does, the host holds it
 to its `Permissions`:
 
