@@ -205,11 +205,13 @@ type Management struct {
 	Survives bool `json:"survives,omitempty"`
 }
 
-// ManagedError is what PlanTool and ExecuteTool return to refuse a direct change to a target something else manages. A plugin refuses by itself unless its config allows the change, since an older host does not look at ToolPlan.Managed. It crosses the wire as FailedPrecondition with the managers attached: errors.As finds it in a host that knows it, and an older host sees the message alone.
+// ManagedError is what PlanTool and ExecuteTool return to refuse a direct change to a target something else manages. A plugin refuses by itself unless its config allows the change, since an older host does not look at ToolPlan.Managed. It crosses the wire as FailedPrecondition with the managers and TargetMRN attached: errors.As finds it in a host that knows it, and an older host sees the message alone.
 type ManagedError struct {
 	// Message says what was refused and what to do instead.
 	Message string
 	Managed []Management
+	// TargetMRN is the MRN of the refused target's asset in the catalog, as in ToolPlan.
+	TargetMRN string
 }
 
 // ToolPlan is what a tool would do. Before and After hold only the
@@ -230,7 +232,7 @@ type ToolPlan struct {
 	TargetMRN string `json:"target_mrn,omitempty"`
 	// Managed lists what manages Target. Nil says the plugin did not look, which a host never takes for unmanaged, and an empty list says it looked at the live object and found nothing.
 	Managed []Management `json:"managed,omitzero"`
-	// ForMRN is set by PathSource and PathRequest tools only: the MRN of the asset the change is for, when the request names one. It is a claim for the host to check.
+	// ForMRN is set by PathSource and PathRequest tools only: the MRN of the asset the change is for, which the tool's own parameter named and the tool checked.
 	ForMRN string `json:"for_mrn,omitempty"`
 }
 

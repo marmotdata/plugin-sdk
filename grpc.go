@@ -632,11 +632,12 @@ func (s *grpcServer) prepareTool(ctx context.Context, configJSON, toolJSON []byt
 	return toolset, config, req, ctx, nil
 }
 
-// managedReason and managedDomain mark the ErrorInfo a ManagedError travels in, and managedKey holds its managers as JSON-encoded []Management.
+// managedReason and managedDomain mark the ErrorInfo a ManagedError travels in, managedKey holds its managers as JSON-encoded []Management and managedTargetKey its TargetMRN when it has one.
 const (
-	managedReason = "TARGET_MANAGED"
-	managedDomain = "plugin-sdk.marmotdata.io"
-	managedKey    = "managed"
+	managedReason    = "TARGET_MANAGED"
+	managedDomain    = "plugin-sdk.marmotdata.io"
+	managedKey       = "managed"
+	managedTargetKey = "target_mrn"
 )
 
 func (e *ManagedError) Error() string {
@@ -653,7 +654,11 @@ func (e *ManagedError) GRPCStatus() *status.Status {
 	if err != nil {
 		return st
 	}
-	detailed, err := st.WithDetails(&errdetails.ErrorInfo{Reason: managedReason, Domain: managedDomain, Metadata: map[string]string{managedKey: string(managed)}})
+	metadata := map[string]string{managedKey: string(managed)}
+	if e.TargetMRN != "" {
+		metadata[managedTargetKey] = e.TargetMRN
+	}
+	detailed, err := st.WithDetails(&errdetails.ErrorInfo{Reason: managedReason, Domain: managedDomain, Metadata: metadata})
 	if err != nil {
 		return st
 	}
@@ -671,7 +676,7 @@ func managedFromStatus(err error) error {
 		if !isInfo || info.GetReason() != managedReason || info.GetDomain() != managedDomain {
 			continue
 		}
-		managed := &ManagedError{Message: st.Message()}
+		managed := &ManagedError{Message: st.Message(), TargetMRN: info.GetMetadata()[managedTargetKey]}
 		if json.Unmarshal([]byte(info.GetMetadata()[managedKey]), &managed.Managed) != nil {
 			managed.Managed = nil
 		}

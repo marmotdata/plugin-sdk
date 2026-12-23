@@ -75,6 +75,7 @@ func TestManagedRefusalRoundTrip(t *testing.T) {
 			var refusal *pluginsdk.ManagedError
 			require.ErrorAs(t, err, &refusal)
 			assert.Equal(t, []pluginsdk.Management{{Manager: "argocd", Name: "payments", Evidence: "label argocd.argoproj.io/instance=payments"}}, refusal.Managed)
+			assert.Equal(t, "mrn://asset/kubernetes/deployment/payments/api", refusal.TargetMRN)
 			assert.Equal(t, "planning set_image: deployment/payments/api is managed by argocd", err.Error(), "the plugin's own words, wrapping included")
 			assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 		})

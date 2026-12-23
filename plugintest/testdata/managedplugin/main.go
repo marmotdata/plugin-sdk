@@ -55,7 +55,7 @@ func managed(raw pluginsdk.RawConfig, tool string) ([]pluginsdk.Management, erro
 		managers = append(managers, pluginsdk.Management{Manager: config.ManagedBy, Name: "payments", Evidence: "label argocd.argoproj.io/instance=payments", Survives: tool == "restart"})
 	}
 	if tool == "set_image" && len(managers) > 0 && !config.AllowManaged {
-		return nil, fmt.Errorf("planning %s: %w", tool, &pluginsdk.ManagedError{Message: target + " is managed by " + config.ManagedBy, Managed: managers})
+		return nil, fmt.Errorf("planning %s: %w", tool, &pluginsdk.ManagedError{Message: target + " is managed by " + config.ManagedBy, Managed: managers, TargetMRN: targetMRN})
 	}
 	return managers, nil
 }

@@ -27,4 +27,19 @@ func TestManagedFromStatusKeepsARefusalItCannotReadInFull(t *testing.T) {
 	require.ErrorAs(t, managedFromStatus(st.Err()), &refusal)
 	assert.Equal(t, "managed", refusal.Message)
 	assert.Nil(t, refusal.Managed)
+	assert.Empty(t, refusal.TargetMRN)
+}
+
+func TestManagedErrorSendsATargetMRNOnlyWhenItHasOne(t *testing.T) {
+	for _, mrn := range []string{"", "mrn://asset/kubernetes/deployment/payments/api"} {
+		sent := &ManagedError{Message: "managed", TargetMRN: mrn}
+		details := sent.GRPCStatus().Details()
+		require.Len(t, details, 1)
+		got, present := details[0].(*errdetails.ErrorInfo).GetMetadata()[managedTargetKey]
+		assert.Equal(t, mrn != "", present)
+		assert.Equal(t, mrn, got)
+		var refusal *ManagedError
+		require.ErrorAs(t, managedFromStatus(sent.GRPCStatus().Err()), &refusal)
+		assert.Equal(t, mrn, refusal.TargetMRN)
+	}
 }
