@@ -88,6 +88,11 @@ A plugin refuses a direct change to a managed target with `ManagedError`, which 
 `PlanTool` or `ExecuteTool` returns. Its gRPC code is `FailedPrecondition`. A host that forwards the error over
 gRPC forwards the managers with it, unless it rebuilds the error from the code and message.
 
+`Discover` returns a `CertificateError` when the server's certificate is not trusted. A host can show its
+fingerprint and store it in the config field `certificate_fingerprint` once the person accepts it. When `Changed`
+is set, another certificate was trusted before. Something between the host and the server looks the same, so the
+host shows a warning and never offers it as the same single step as a first certificate.
+
 ## Protocol
 
 The handshake pins `ProtocolVersion`, which is 1, and hosts refuse plugins built against another version. Bump it

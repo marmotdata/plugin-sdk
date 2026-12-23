@@ -37,6 +37,9 @@ type Config struct {
 	// URL is fetched with the SDK's HTTP client; CAPEM is the certificate authority to trust for it.
 	URL   string `json:"url"`
 	CAPEM string `json:"ca_pem"`
+	// Trust fetches URL from a server that made its own certificate, whose fingerprint is Fingerprint once it is trusted.
+	Trust       bool   `json:"trust"`
+	Fingerprint string `json:"certificate_fingerprint"`
 	// Dial is a host:port opened and closed again, for a connection the manifest does not allow.
 	Dial string `json:"dial"`
 	// Echo is the host:port of a server that returns what it is sent, used to exercise reads, writes and deadlines.
@@ -93,7 +96,7 @@ func (s *Source) Discover(ctx context.Context, _ pluginsdk.RawConfig) (*pluginsd
 	}
 	if s.config.URL != "" {
 		status, body, err := s.fetch(ctx)
-		if err != nil {
+		if err = s.trust().Explain(err); err != nil {
 			return nil, fmt.Errorf("fetching %s: %w", s.config.URL, err)
 		}
 		metadata["status"] = status
@@ -217,8 +220,15 @@ func (s *Source) fetchWithIdentity(ctx context.Context) (int, string, error) {
 	return get(ctx, transport, s.config.IdentityURL)
 }
 
+func (s *Source) trust() pluginsdk.CertificateTrust {
+	return pluginsdk.CertificateTrust{Product: "server", Where: "the one it shows", Fingerprint: s.config.Fingerprint}
+}
+
 func (s *Source) transport(ctx context.Context) (*http.Transport, error) {
 	transport := pluginsdk.HTTPTransport(ctx)
+	if s.config.Trust {
+		transport.TLSClientConfig = s.trust().TLSConfig()
+	}
 	if s.config.CAPEM != "" {
 		pool := x509.NewCertPool()
 		if !pool.AppendCertsFromPEM([]byte(s.config.CAPEM)) {

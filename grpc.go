@@ -379,7 +379,7 @@ func (c *grpcClient) Discover(ctx context.Context, config RawConfig) (*Discovery
 		err = fmt.Errorf("%w (%v)", err, stopErr)
 	}
 	if err != nil {
-		return nil, err
+		return nil, certificateFromStatus(err)
 	}
 
 	var result DiscoveryResult
