@@ -27,13 +27,13 @@ const CertificateFingerprintField = "certificate_fingerprint"
 type CertificateTrust struct {
 	// Product is what the person calls the server.
 	Product string
-	// Where completes "compare it with" and says where the person finds the fingerprint on the server itself.
+	// Where completes "compare it with", so it is never empty, and says where the person finds the fingerprint on the server itself.
 	Where string
 	// Fingerprint is the SHA-256 fingerprint the person trusted, or empty. Check it with ParseFingerprint in Validate.
 	Fingerprint string
 }
 
-// TLSConfig returns the TLS settings for a connection to the server. With a fingerprint they accept exactly that certificate, whatever its name, issuer or dates, and otherwise only one that passes the usual checks. A fingerprint that cannot be read accepts none. Nothing is sent to a server that is not accepted. An HTTP or WebSocket client fills in the server's name itself.
+// TLSConfig returns the TLS settings for a connection to the server. With a fingerprint they accept exactly that certificate, whatever its name, issuer or dates, and otherwise only one that passes the usual checks. A fingerprint that cannot be read accepts none. Nothing is sent to a server that is not accepted. An HTTP or WebSocket client fills in the server's name itself. net/http uses these settings for an https:// proxy as well, so leave Proxy unset where the server is on the same network.
 func (c CertificateTrust) TLSConfig() *tls.Config {
 	conf := &tls.Config{MinVersion: tls.VersionTLS12}
 	if c.Fingerprint == "" {
@@ -65,7 +65,8 @@ func (c CertificateTrust) Explain(err error) error {
 	}
 	var failed *tls.CertificateVerificationError
 	if errors.As(err, &failed) && len(failed.UnverifiedCertificates) > 0 {
-		return c.refuse(fingerprintOf(failed.UnverifiedCertificates[0]), false)
+		// A connection made without TLSConfig can fail the usual checks although a certificate was trusted.
+		return c.refuse(fingerprintOf(failed.UnverifiedCertificates[0]), c.Fingerprint != "")
 	}
 	return err
 }
@@ -73,12 +74,12 @@ func (c CertificateTrust) Explain(err error) error {
 func (c CertificateTrust) refuse(fingerprint string, changed bool) *CertificateError {
 	message := fmt.Sprintf("Marmot can't tell by itself that this is your %s, because its certificate is self-made, expired or for another name. That is normal at home. Its SHA-256 fingerprint is %s. To trust it, compare it with %s, and if they match enter it as the certificate fingerprint", c.Product, fingerprint, c.Where)
 	if changed {
-		message = fmt.Sprintf("the certificate at this address is not the one you trusted, so Marmot stopped before it sent anything. Your %s may have a new one, or something else may be answering in its place. The new SHA-256 fingerprint is %s. Compare it with %s, and only if they match enter it as the certificate fingerprint", c.Product, fingerprint, c.Where)
+		message = fmt.Sprintf("the certificate at this address is not the one you trusted, so Marmot sent nothing to it. Your %s may have a new one, or something else may be answering in its place. The new SHA-256 fingerprint is %s. Compare it with %s, and only if they match enter it as the certificate fingerprint", c.Product, fingerprint, c.Where)
 	}
 	return &CertificateError{Message: message, Fingerprint: fingerprint, Changed: changed}
 }
 
-// CertificateError says that a server's certificate is not trusted, with the fingerprint of the one it showed. Discover returns it to a host that knows it, which can offer to trust the fingerprint, and an older host sees the message alone. Its gRPC code is Unauthenticated: the server did not prove who it is, and nothing was sent to it.
+// CertificateError says that a server's certificate is not trusted, with the fingerprint of the one it showed. Discover returns it to a host that knows it, which can offer to trust the fingerprint, and an older host sees the message alone. Its gRPC code is Unauthenticated: the server did not prove who it is, and nothing was sent over that connection. The certificate can also change half way, so once a tool has sent a change it reports an unknown outcome in its own words and does not return this error.
 type CertificateError struct {
 	Message     string
 	Fingerprint string
