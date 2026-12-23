@@ -53,6 +53,10 @@ type QueryPlan struct {
 	EstimatedBytes int64    `json:"estimated_bytes,omitempty"`
 	// Incomplete is set when the statement may read data the plan cannot name, such as through a function that runs its own query. Marmot then requires a grant on the whole source, because grants on the listed tables cannot cover what the statement really reads.
 	Incomplete bool `json:"incomplete,omitempty"`
+	// PartOf names, for a table in ReferencedMRNs that is a partition of others, every table it is a partition of, however many levels up. What is denied or marked on one of them counts for the partition.
+	PartOf map[string][]string `json:"part_of,omitempty"`
+	// CoveredBy names those in PartOf that show all of the partition's rows and columns to the user the source signs in as. Marmot takes a grant on one of them as a grant on the partition, so leave out a table that hides any of it.
+	CoveredBy map[string][]string `json:"covered_by,omitempty"`
 }
 
 // QueryColumn describes one column of a query result.

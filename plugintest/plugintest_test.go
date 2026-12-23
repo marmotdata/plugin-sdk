@@ -72,6 +72,13 @@ func TestQueryRoundTrip(t *testing.T) {
 	assert.Equal(t, "user:alice", chunks[1].Rows[0][1], "identity must reach the plugin")
 
 	// A plugin that cannot plan a statement returns a nil plan, not an error.
+	assert.Nil(t, plan.PartOf)
+	assert.Nil(t, plan.CoveredBy)
+	plan, _, err = bin.Query(ctx, config, pluginsdk.QueryRequest{Statement: "SELECT * FROM orders_2026"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][]string{"mrn://table/query/orders_2026": {"mrn://table/query/orders", "mrn://table/query/sales"}}, plan.PartOf)
+	assert.Equal(t, map[string][]string{"mrn://table/query/orders_2026": {"mrn://table/query/orders"}}, plan.CoveredBy)
+
 	plan, _, err = bin.Query(ctx, config, pluginsdk.QueryRequest{Statement: "unplannable"})
 	require.NoError(t, err)
 	assert.Nil(t, plan)

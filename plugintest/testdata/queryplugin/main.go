@@ -39,6 +39,13 @@ func (s *Source) PlanQuery(_ context.Context, _ pluginsdk.RawConfig, req plugins
 	if strings.Contains(req.Statement, "unplannable") {
 		return nil, nil
 	}
+	if strings.Contains(req.Statement, "orders_2026") {
+		return &pluginsdk.QueryPlan{
+			ReferencedMRNs: []string{"mrn://table/query/orders_2026"},
+			PartOf:         map[string][]string{"mrn://table/query/orders_2026": {"mrn://table/query/orders", "mrn://table/query/sales"}},
+			CoveredBy:      map[string][]string{"mrn://table/query/orders_2026": {"mrn://table/query/orders"}},
+		}, nil
+	}
 	return &pluginsdk.QueryPlan{ReferencedMRNs: []string{"mrn://table/query/orders"}}, nil
 }
 
