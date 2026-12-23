@@ -76,13 +76,16 @@ func (c CertificateTrust) refuse(fingerprint string, changed bool) *CertificateE
 	if changed {
 		message = fmt.Sprintf("the certificate at this address is not the one you trusted, so Marmot sent nothing to it. Your %s may have a new one, or something else may be answering in its place. The new SHA-256 fingerprint is %s. Compare it with %s, and only if they match enter it as the certificate fingerprint", c.Product, fingerprint, c.Where)
 	}
-	return &CertificateError{Message: message, Fingerprint: fingerprint, Changed: changed}
+	return &CertificateError{Message: message, Fingerprint: fingerprint, Changed: changed, Product: c.Product, Where: c.Where}
 }
 
 // CertificateError says that a server's certificate is not trusted, with the fingerprint of the one it showed. Discover returns it to a host that knows it, which can offer to trust the fingerprint, and an older host sees the message alone. Its gRPC code is Unauthenticated: the server did not prove who it is, and nothing was sent over that connection. The certificate can also change half way, so once a tool has sent a change it reports an unknown outcome in its own words and does not return this error.
 type CertificateError struct {
 	Message     string
 	Fingerprint string
+	// Product and Where are those of the CertificateTrust, for a host that offers to trust the certificate in its own words. They are the plugin's words, and either may be empty.
+	Product string
+	Where   string
 	// Changed is true when another certificate was trusted before. That is also what someone between Marmot and the server looks like, so a host warns and never makes it as quick to accept as a first one.
 	Changed bool
 }
@@ -99,6 +102,8 @@ const (
 	certificateReason      = "CERTIFICATE_NOT_TRUSTED"
 	certificateFingerprint = "fingerprint"
 	certificateChanged     = "changed"
+	certificateProduct     = "product"
+	certificateWhere       = "where"
 )
 
 // GRPCStatus lets gRPC carry the fingerprint, also when a plugin or host wraps the error.
@@ -107,6 +112,12 @@ func (e *CertificateError) GRPCStatus() *status.Status {
 	metadata := map[string]string{certificateFingerprint: e.Fingerprint}
 	if e.Changed {
 		metadata[certificateChanged] = "true"
+	}
+	if e.Product != "" {
+		metadata[certificateProduct] = e.Product
+	}
+	if e.Where != "" {
+		metadata[certificateWhere] = e.Where
 	}
 	detailed, err := st.WithDetails(&errdetails.ErrorInfo{Reason: certificateReason, Domain: managedDomain, Metadata: metadata})
 	if err != nil {
@@ -130,7 +141,8 @@ func certificateFromStatus(err error) error {
 		if unreadable != nil {
 			return err
 		}
-		return &CertificateError{Message: st.Message(), Fingerprint: fingerprint, Changed: info.GetMetadata()[certificateChanged] == "true"}
+		metadata := info.GetMetadata()
+		return &CertificateError{Message: st.Message(), Fingerprint: fingerprint, Changed: metadata[certificateChanged] == "true", Product: metadata[certificateProduct], Where: metadata[certificateWhere]}
 	}
 	return err
 }

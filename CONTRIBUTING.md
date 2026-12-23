@@ -89,8 +89,8 @@ A plugin refuses a direct change to a managed target with `ManagedError`, which 
 gRPC forwards the managers with it, unless it rebuilds the error from the code and message.
 
 `Discover` returns a `CertificateError` when the server's certificate is not trusted. A host can show its
-fingerprint and store it in the config field `certificate_fingerprint` once the person accepts it. When `Changed`
-is set, another certificate was trusted before. Something between the host and the server looks the same, so the
+fingerprint and store it in the config field `certificate_fingerprint` once the person accepts it. `Product` and
+`Where` let it say in its own words what the person vouches for and where to compare. When `Changed` is set, another certificate was trusted before. Something between the host and the server looks the same, so the
 host shows a warning and never offers it as the same single step as a first certificate.
 
 ## Protocol

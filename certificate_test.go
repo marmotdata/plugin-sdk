@@ -88,6 +88,8 @@ func TestCertificateThatChanged(t *testing.T) {
 	require.ErrorAs(t, fetch(trusting(fingerprintOf(trusted.Certificate())), server.URL), &refusal)
 	assert.True(t, refusal.Changed)
 	assert.Equal(t, fingerprintOf(server.Certificate()), refusal.Fingerprint)
+	assert.Equal(t, "Proxmox", refusal.Product)
+	assert.Equal(t, "the one Proxmox shows under System", refusal.Where)
 	assert.Contains(t, refusal.Error(), "is not the one you trusted")
 	assert.Contains(t, refusal.Error(), "something else may be answering in its place")
 
@@ -157,11 +159,11 @@ func TestParseFingerprint(t *testing.T) {
 func TestCertificateErrorOnTheWire(t *testing.T) {
 	print := strings.TrimSuffix(strings.Repeat("AB:", 32), ":")
 	for _, changed := range []bool{false, true} {
-		sent := &CertificateError{Message: "not trusted", Fingerprint: print, Changed: changed}
+		sent := &CertificateError{Message: "not trusted", Fingerprint: print, Changed: changed, Product: "Proxmox", Where: "the one it shows"}
 		assert.Equal(t, codes.Unauthenticated, status.Code(sent))
 		var got *CertificateError
 		require.ErrorAs(t, certificateFromStatus(status.Convert(fmt.Errorf("reading nodes: %w", sent)).Err()), &got)
-		assert.Equal(t, &CertificateError{Message: "reading nodes: not trusted", Fingerprint: print, Changed: changed}, got)
+		assert.Equal(t, &CertificateError{Message: "reading nodes: not trusted", Fingerprint: print, Changed: changed, Product: "Proxmox", Where: "the one it shows"}, got)
 	}
 
 	require.NoError(t, certificateFromStatus(nil))
