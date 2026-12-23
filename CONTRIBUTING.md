@@ -74,6 +74,20 @@ it, which holds every string parameter to the `MaxLength` its manifest declares.
 the host's side must fit a value that long. The manifest digest covers the bound, so a plugin that raises it is
 reviewed again.
 
+What a plugin leaves out of the fields about managed targets is the stricter case, and so is what a plugin built
+with an older SDK never sends. A host reads them like this:
+
+| Field | Left out |
+|---|---|
+| `ToolSpec.Path` | The tool changes its target directly |
+| `ToolPlan.Managed` | The plugin did not look. An empty list says that it looked and found no manager |
+| `Management.Survives` | The manager reverts the change |
+| `ToolPlan.TargetMRN`, `ToolResult.TargetMRN` | The target's asset is unknown, so the host does not say that nothing depends on it |
+
+A plugin refuses a direct change to a managed target with `ManagedError`, which `errors.As` finds in the error
+`PlanTool` or `ExecuteTool` returns. Its gRPC code is `FailedPrecondition`. A host that forwards the error over
+gRPC forwards the managers with it, unless it rebuilds the error from the code and message.
+
 ## Protocol
 
 The handshake pins `ProtocolVersion`, which is 1, and hosts refuse plugins built against another version. Bump it

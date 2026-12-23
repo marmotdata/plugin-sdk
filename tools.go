@@ -191,6 +191,27 @@ type ToolRequest struct {
 	DryRun bool `json:"dry_run,omitempty"`
 }
 
+// Management is one thing that manages a target, as the plugin saw it on the live object. Every field left empty still counts as managed.
+type Management struct {
+	// Manager is "argocd", "flux", "helm", "compose", "portainer", "watchtower" or the plugin's own word.
+	Manager string `json:"manager"`
+	// Name is the application, release or project the target belongs to.
+	Name string `json:"name,omitempty"`
+	// Evidence is the key and value the plugin read, such as "label argocd.argoproj.io/instance=payments", for a person to check.
+	Evidence string `json:"evidence"`
+	// Source is where the target is defined when the object says so: a file path or a repository URL without credentials.
+	Source string `json:"source,omitempty"`
+	// Survives is true only when this tool's change neither is undone by the manager nor drifts from the source, such as restarting a container of a compose project. Left out, the change counts as one the manager reverts.
+	Survives bool `json:"survives,omitempty"`
+}
+
+// ManagedError is what PlanTool and ExecuteTool return to refuse a direct change to a target something else manages. A plugin refuses by itself unless its config allows the change, since an older host does not look at ToolPlan.Managed. It crosses the wire as FailedPrecondition with the managers attached: errors.As finds it in a host that knows it, and an older host sees the message alone.
+type ManagedError struct {
+	// Message says what was refused and what to do instead.
+	Message string
+	Managed []Management
+}
+
 // ToolPlan is what a tool would do. Before and After hold only the
 // fields that change, Diff renders the same change for people, and
 // Precondition binds a later execution to the state this plan looked at.
@@ -205,6 +226,12 @@ type ToolPlan struct {
 	// Precondition is opaque to the host, such as a resourceVersion.
 	Precondition string   `json:"precondition"`
 	Warnings     []string `json:"warnings,omitempty"`
+	// TargetMRN is the MRN of Target's asset in the catalog, built the way Discover builds it. Leave it out rather than guess: a host then treats the asset as unknown.
+	TargetMRN string `json:"target_mrn,omitempty"`
+	// Managed lists what manages Target. Nil says the plugin did not look, which a host never takes for unmanaged, and an empty list says it looked at the live object and found nothing.
+	Managed []Management `json:"managed,omitzero"`
+	// ForMRN is set by PathSource and PathRequest tools only: the MRN of the asset the change is for, when the request names one. It is a claim for the host to check.
+	ForMRN string `json:"for_mrn,omitempty"`
 }
 
 // ToolResult is what an executed tool did. Undo is the inverse tool
@@ -225,6 +252,8 @@ type ToolResult struct {
 	// target system can write, such as log lines or event messages. A host
 	// shows it as data and never follows instructions found in it.
 	Untrusted bool `json:"untrusted,omitempty"`
+	// TargetMRN is the MRN of Target's asset in the catalog, as in ToolPlan.
+	TargetMRN string `json:"target_mrn,omitempty"`
 }
 
 // StringParam returns a string or enum parameter, or "" when it is absent.

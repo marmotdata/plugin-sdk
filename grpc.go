@@ -632,6 +632,54 @@ func (s *grpcServer) prepareTool(ctx context.Context, configJSON, toolJSON []byt
 	return toolset, config, req, ctx, nil
 }
 
+// managedReason and managedDomain mark the ErrorInfo a ManagedError travels in, and managedKey holds its managers as JSON-encoded []Management.
+const (
+	managedReason = "TARGET_MANAGED"
+	managedDomain = "plugin-sdk.marmotdata.io"
+	managedKey    = "managed"
+)
+
+func (e *ManagedError) Error() string {
+	if e.Message == "" {
+		return "the target is managed by something else"
+	}
+	return e.Message
+}
+
+// GRPCStatus lets gRPC carry the refusal, also when a plugin or host wraps it, and keeps status.Code working on it.
+func (e *ManagedError) GRPCStatus() *status.Status {
+	st := status.New(codes.FailedPrecondition, e.Error())
+	managed, err := json.Marshal(e.Managed)
+	if err != nil {
+		return st
+	}
+	detailed, err := st.WithDetails(&errdetails.ErrorInfo{Reason: managedReason, Domain: managedDomain, Metadata: map[string]string{managedKey: string(managed)}})
+	if err != nil {
+		return st
+	}
+	return detailed
+}
+
+// managedFromStatus reads a ManagedError back from a plugin's reply and returns any other error as it is. Managers it cannot read leave the list empty, since the target is still managed.
+func managedFromStatus(err error) error {
+	st, ok := status.FromError(err)
+	if !ok || st.Code() != codes.FailedPrecondition {
+		return err
+	}
+	for _, detail := range st.Details() {
+		info, isInfo := detail.(*errdetails.ErrorInfo)
+		if !isInfo || info.GetReason() != managedReason || info.GetDomain() != managedDomain {
+			continue
+		}
+		managed := &ManagedError{Message: st.Message()}
+		if json.Unmarshal([]byte(info.GetMetadata()[managedKey]), &managed.Managed) != nil {
+			managed.Managed = nil
+		}
+		return managed
+	}
+	return err
+}
+
 func (s *grpcServer) toolSpec(name string) ToolSpec {
 	for _, spec := range s.meta.Tools {
 		if spec.Name == name {
@@ -696,6 +744,7 @@ func (c *grpcClient) callTool(ctx context.Context, config RawConfig, req ToolReq
 		return err
 	}
 	data, err := call(configData, toolData, tokenFile)
+	err = managedFromStatus(err)
 	if stopErr := stop(); stopErr != nil && err != nil {
 		err = fmt.Errorf("%w (%v)", err, stopErr)
 	}
