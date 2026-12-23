@@ -57,6 +57,10 @@ type QueryPlan struct {
 	PartOf map[string][]string `json:"part_of,omitempty"`
 	// CoveredBy names those in PartOf that show all of the partition's rows and columns to the user the source signs in as. Marmot takes a grant on one of them as a grant on the partition, so leave out a table that hides any of it.
 	CoveredBy map[string][]string `json:"covered_by,omitempty"`
+	// NamesAll is the plugin's promise that this plan lists every table the statement could read when it runs, and MarkedBy every view between. It counts as no when left out, and then Marmot takes what a query on a view returned as confidential. Set it only from what the plan of this statement shows: a function, an extension or a foreign table that may read more makes it false.
+	NamesAll bool `json:"names_all,omitempty"`
+	// MarkedBy lists what else the rows come through, whose marks count as those of the tables do: the views the statement reads, and the tables a materialized view in it was filled from. They need no grant of their own.
+	MarkedBy []string `json:"marked_by,omitempty"`
 }
 
 // QueryColumn describes one column of a query result.

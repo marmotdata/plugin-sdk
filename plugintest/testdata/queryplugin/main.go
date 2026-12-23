@@ -44,6 +44,8 @@ func (s *Source) PlanQuery(_ context.Context, _ pluginsdk.RawConfig, req plugins
 			ReferencedMRNs: []string{"mrn://table/query/orders_2026"},
 			PartOf:         map[string][]string{"mrn://table/query/orders_2026": {"mrn://table/query/orders", "mrn://table/query/sales"}},
 			CoveredBy:      map[string][]string{"mrn://table/query/orders_2026": {"mrn://table/query/orders"}},
+			NamesAll:       true,
+			MarkedBy:       []string{"mrn://view/query/recent_orders"},
 		}, nil
 	}
 	return &pluginsdk.QueryPlan{ReferencedMRNs: []string{"mrn://table/query/orders"}}, nil
