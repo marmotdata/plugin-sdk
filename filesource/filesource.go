@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -88,6 +89,12 @@ func (o *resolveOptions) listPrefixes(base string) []string {
 }
 
 // ResolveFilePath resolves a path to a local filesystem path, S3 or git.
+//
+// What comes from S3 or Git is copied into a temporary directory and the path
+// returned stays inside it: a path that leads out is refused, and symbolic
+// links that lead out are removed from the copy. A local path is returned as
+// it is, so a plugin that reads a local directory decides for itself which
+// links in it to follow; os.OpenRoot follows only those that stay inside.
 func ResolveFilePath(ctx context.Context, fsc *FileSourceConfig, path string, opts ...Option) (string, func(), error) {
 	noop := func() {}
 
@@ -224,7 +231,11 @@ func resolveS3Path(ctx context.Context, fsc *FileSourceConfig, path string, ro *
 
 	if key != "" && !strings.HasSuffix(key, "/") && len(ro.subdirs) == 0 {
 		// Single file download
-		localPath := filepath.Join(tmpDir, filepath.Base(key))
+		localPath, err := inside(tmpDir, filepath.Base(key))
+		if err != nil {
+			cleanup()
+			return "", noop, fmt.Errorf("object s3://%s/%s: %w", bucket, key, err)
+		}
 		if err := downloadS3Object(ctx, client, bucket, key, localPath); err != nil {
 			cleanup()
 			return "", noop, fmt.Errorf("downloading s3://%s/%s: %w", bucket, key, err)
@@ -298,7 +309,10 @@ func downloadS3Prefix(ctx context.Context, client *s3.Client, bucket, prefix, tm
 					continue
 				}
 
-				localPath := filepath.Join(tmpDir, relPath)
+				localPath, err := inside(tmpDir, relPath)
+				if err != nil {
+					return fmt.Errorf("object s3://%s/%s: %w", bucket, *obj.Key, err)
+				}
 				if err := downloadS3Object(ctx, client, bucket, *obj.Key, localPath); err != nil {
 					return err
 				}
@@ -344,6 +358,10 @@ func resolveGitPath(ctx context.Context, fsc *FileSourceConfig, path string) (st
 		ref = "main"
 	}
 
+	if _, err := inside("", subPath); err != nil {
+		return "", noop, fmt.Errorf("path in the repository: %w", err)
+	}
+
 	tmpDir, err := os.MkdirTemp("", "marmot-git-*")
 	if err != nil {
 		return "", noop, fmt.Errorf("creating temp directory: %w", err)
@@ -374,7 +392,7 @@ func resolveGitPath(ctx context.Context, fsc *FileSourceConfig, path string) (st
 	}
 
 	cloneOpts.ReferenceName = plumbing.NewBranchReferenceName(ref)
-	repo, err := git.PlainCloneContext(ctx, tmpDir, false, cloneOpts)
+	_, err = git.PlainCloneContext(ctx, tmpDir, false, cloneOpts)
 	if err != nil {
 		if err2 := os.RemoveAll(tmpDir); err2 != nil {
 			log.Warn().Err(err2).Msg("Failed to clean up failed clone dir")
@@ -385,19 +403,65 @@ func resolveGitPath(ctx context.Context, fsc *FileSourceConfig, path string) (st
 		}
 
 		cloneOpts.ReferenceName = plumbing.NewTagReferenceName(ref)
-		repo, err = git.PlainCloneContext(ctx, tmpDir, false, cloneOpts)
+		_, err = git.PlainCloneContext(ctx, tmpDir, false, cloneOpts)
 		if err != nil {
 			cleanup()
 			return "", noop, fmt.Errorf("cloning repository %s (ref %s): %w", repoURL, ref, err)
 		}
 	}
 
-	_ = repo
-
-	localPath := tmpDir
-	if subPath != "" {
-		localPath = filepath.Join(tmpDir, subPath)
+	// Plugins read the files, not the history, and its config holds the
+	// repository URL with any password in it.
+	if err := os.RemoveAll(filepath.Join(tmpDir, git.GitDirName)); err != nil {
+		cleanup()
+		return "", noop, fmt.Errorf("removing the history of %s: %w", repoURL, err)
+	}
+	if err := removeLinksOut(tmpDir); err != nil {
+		cleanup()
+		return "", noop, fmt.Errorf("checking the links in %s: %w", repoURL, err)
 	}
 
+	localPath, err := inside(tmpDir, subPath)
+	if err != nil {
+		cleanup()
+		return "", noop, fmt.Errorf("path in the repository: %w", err)
+	}
 	return localPath, cleanup, nil
+}
+
+// inside joins dir and a slash-separated path within it, and refuses a path
+// that leads out.
+func inside(dir, path string) (string, error) {
+	path = strings.TrimLeft(path, "/")
+	if path == "" {
+		return dir, nil
+	}
+	if !filepath.IsLocal(path) {
+		return "", fmt.Errorf("%q leads out of the directory it is in", path)
+	}
+	return filepath.Join(dir, path), nil
+}
+
+// removeLinksOut removes the symbolic links under dir that lead out of it or
+// nowhere, so whatever reads the copy cannot follow them.
+func removeLinksOut(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	return fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type()&fs.ModeSymlink == 0 {
+			return nil
+		}
+		// Following the link through root fails when any step of it leaves.
+		if _, err := root.Stat(path); err == nil {
+			return nil
+		}
+		log.Warn().Str("link", path).Msg("Ignored a symbolic link that leads out of the repository or nowhere")
+		return root.Remove(path)
+	})
 }
