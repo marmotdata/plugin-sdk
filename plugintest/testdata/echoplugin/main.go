@@ -18,6 +18,9 @@ type Config struct {
 	Greeting string `json:"greeting" default:"hello"`
 	// AttachOnly marks the asset attach-only, for the round trip of that flag.
 	AttachOnly bool `json:"attach_only"`
+	// NotRead are parts the plugin says it could not read, and Nothing leaves everything else out of the result.
+	NotRead []pluginsdk.NotRead `json:"not_read"`
+	Nothing bool                `json:"nothing"`
 }
 
 type Source struct {
@@ -40,18 +43,23 @@ func (s *Source) Validate(raw pluginsdk.RawConfig) (pluginsdk.RawConfig, error) 
 	return raw, nil
 }
 
-func (s *Source) Discover(_ context.Context, _ pluginsdk.RawConfig) (*pluginsdk.DiscoveryResult, error) {
+func (s *Source) Discover(ctx context.Context, _ pluginsdk.RawConfig) (*pluginsdk.DiscoveryResult, error) {
 	// Relies on s.config from Validate: nil here means the SDK failed
 	// to run Validate first in this process.
 	name := s.config.Name
+	if s.config.Nothing {
+		return &pluginsdk.DiscoveryResult{NotRead: s.config.NotRead}, nil
+	}
 
 	return &pluginsdk.DiscoveryResult{
+		NotRead: s.config.NotRead,
 		Assets: []pluginsdk.Asset{{
 			Name:      &name,
 			Type:      "Echo",
 			Providers: []string{"Echo"},
 			Metadata: map[string]interface{}{
-				"greeting": s.config.Greeting,
+				"greeting":         s.config.Greeting,
+				"accepts_not_read": pluginsdk.AcceptsNotRead(ctx),
 			},
 			AttachOnly: s.config.AttachOnly,
 		}},

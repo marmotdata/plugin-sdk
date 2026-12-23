@@ -128,12 +128,19 @@ func (s *grpcServer) Discover(ctx context.Context, req *proto.DiscoverRequest) (
 		return nil, err
 	}
 
+	if req.AcceptsNotRead {
+		ctx = AcceptNotRead(ctx)
+	}
+
 	result, err := s.source.Discover(ctx, config)
 	if err != nil {
 		return nil, err
 	}
 	if err := checkDeclaredSections(s.meta.Permissions, result); err != nil {
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
+	if err := checkNotRead(result, req.AcceptsNotRead); err != nil {
+		return nil, err
 	}
 
 	data, err := json.Marshal(result)
@@ -366,7 +373,7 @@ func (c *grpcClient) Discover(ctx context.Context, config RawConfig) (*Discovery
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.client.Discover(ctx, &proto.DiscoverRequest{ConfigJson: data, IdentityTokenFile: tokenFile})
+	resp, err := c.client.Discover(ctx, &proto.DiscoverRequest{ConfigJson: data, IdentityTokenFile: tokenFile, AcceptsNotRead: AcceptsNotRead(ctx)})
 	if stopErr := stop(); stopErr != nil && err != nil {
 		// A stale token is the likeliest cause of a late failure.
 		err = fmt.Errorf("%w (%v)", err, stopErr)

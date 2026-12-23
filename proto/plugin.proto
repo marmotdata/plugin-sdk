@@ -53,6 +53,10 @@ message DiscoverRequest {
   // call, set when the config federates (pluginsdk.Federated). The host
   // rewrites the file while the call runs and removes it afterwards.
   string identity_token_file = 2;
+  // Set by a host that keeps the parts in DiscoveryResult.NotRead. A host
+  // that predates it leaves it unset, and a plugin that could not read
+  // everything then fails the call.
+  bool accepts_not_read = 3;
 }
 
 message DiscoverResponse {
