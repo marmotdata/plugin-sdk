@@ -79,6 +79,18 @@ const (
 	RiskDestructive RiskTier = 3
 )
 
+// ToolPath says which way a tool changes its target. Empty is a direct change, which a host holds to the most checks on a target something else manages.
+type ToolPath string
+
+const (
+	// PathSource tools edit what defines a target and put it up for review, such as a pull request.
+	PathSource ToolPath = "source"
+	// PathRequest tools ask people to make the change, such as a change request in a tracker.
+	PathRequest ToolPath = "request"
+	// PathBreakGlass tools change a managed target directly although its manager may revert it. They must be RiskDestructive.
+	PathBreakGlass ToolPath = "break_glass"
+)
+
 // ParamType is the type of one tool parameter. There is deliberately no
 // object, list or free text type: every value is a scalar the manifest bounds.
 type ParamType string
@@ -133,6 +145,8 @@ type ToolSpec struct {
 	// Inverse names the tool that undoes this one, and is set exactly
 	// when Reversibility is ReversibilityReversible.
 	Inverse string `json:"inverse,omitempty"`
+	// Path says which way the tool changes its target. Leave it empty for a tool that acts on the target itself.
+	Path ToolPath `json:"path,omitempty"`
 }
 
 // ToolParam declares one typed, bounded parameter. An int needs Min and Max, a string needs MaxLength and may set Pattern, which must match the whole value, and an enum needs Enum. A tool's string takes a MaxLength of at most MaxLongStringParamLength and a trigger's at most MaxTriggerStringParamLength.
@@ -249,7 +263,7 @@ func (s ToolSpec) ReadOnly() bool {
 // ValidateManifest checks a plugin's tool manifest: unique, well-formed
 // names, valid reversibility and risk, an inverse exactly for reversible
 // tools that names a tool in the same manifest, risk 0 exactly for
-// read_only tools, and every parameter a typed, bounded scalar. Serve
+// read_only tools, a known path with risk 3 for break_glass, and every parameter a typed, bounded scalar. Serve
 // refuses to start a plugin whose manifest fails.
 func ValidateManifest(specs []ToolSpec) error {
 	names := make(map[string]bool, len(specs))
@@ -301,6 +315,16 @@ func validateSpec(spec ToolSpec, names map[string]bool) error {
 	// together, so neither can be used to pass a write off as a read.
 	if (spec.Risk == RiskRead) != (spec.Reversibility == ReversibilityReadOnly) {
 		return fmt.Errorf("risk 0 and reversibility read_only are only valid together")
+	}
+
+	switch spec.Path {
+	case "", PathSource, PathRequest:
+	case PathBreakGlass:
+		if spec.Risk != RiskDestructive {
+			return fmt.Errorf("a break_glass tool must be risk 3")
+		}
+	default:
+		return fmt.Errorf("path %q is not one of source, request, break_glass", spec.Path)
 	}
 
 	switch spec.Reversibility {

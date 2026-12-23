@@ -84,6 +84,21 @@ func TestServeFillsMetaFromTheManifest(t *testing.T) {
 	require.NoError(t, prepareServe(config))
 }
 
+// brokenGlassSource declares a break-glass tool below the highest risk.
+type brokenGlassSource struct{ toolSource }
+
+func (brokenGlassSource) Tools() []ToolSpec {
+	spec := scaleSpec()
+	spec.Path = PathBreakGlass
+	return []ToolSpec{spec}
+}
+
+func TestServeRefusesABreakGlassToolBelowTheHighestRisk(t *testing.T) {
+	err := prepareServe(&ServeConfig{Source: brokenGlassSource{}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "a break_glass tool must be risk 3")
+}
+
 func validManifestFor(name, capabilities string) string {
 	return "schema_version: 1\nname: " + name + "\ndisplay_name: Orders\ndescription: Catalogs orders\ncategory: warehouse\nicon: orders\nmarmot_version: \">=0.16.0\"\npermissions:\n  network:\n    - host: api.example.com\n      port: 443\n  capabilities: [" + capabilities + "]\n"
 }

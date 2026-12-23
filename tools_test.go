@@ -96,6 +96,9 @@ func TestValidateManifest(t *testing.T) {
 		"inverse not in manifest":     func(s *ToolSpec) { s.Inverse = "unscale" },
 		"irreversible with inverse":   func(s *ToolSpec) { s.Reversibility = ReversibilityIrreversible },
 		"irreversible at lowest risk": func(s *ToolSpec) { s.Reversibility, s.Inverse, s.Risk = ReversibilityIrreversible, "", RiskBounded },
+		"break glass below risk 3":    func(s *ToolSpec) { s.Path = PathBreakGlass },
+		"unknown path":                func(s *ToolSpec) { s.Path = "break-glass" },
+		"direct spelled out":          func(s *ToolSpec) { s.Path = "direct" },
 		"unknown reversibility":       func(s *ToolSpec) { s.Reversibility = "maybe" },
 		"unbounded string":            func(s *ToolSpec) { s.Params[1].MaxLength = 0 },
 		"string longer than the cap":  func(s *ToolSpec) { s.Params[1].MaxLength = MaxLongStringParamLength + 1 },
@@ -119,6 +122,17 @@ func TestValidateManifest(t *testing.T) {
 	}
 
 	assert.Error(t, ValidateManifest([]ToolSpec{scaleSpec(), scaleSpec()}), "duplicate tool")
+}
+
+func TestToolPaths(t *testing.T) {
+	digests := map[string]bool{}
+	for _, path := range []ToolPath{"", PathSource, PathRequest, PathBreakGlass} {
+		spec := scaleSpec()
+		spec.Risk, spec.Path = RiskDestructive, path
+		require.NoError(t, ValidateManifest([]ToolSpec{spec}), path)
+		digests[ManifestDigest([]ToolSpec{spec})] = true
+	}
+	assert.Len(t, digests, 4, "the path is part of the manifest, so changing it is reviewed again")
 }
 
 func TestManifestDigest(t *testing.T) {
