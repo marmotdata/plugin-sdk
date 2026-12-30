@@ -50,6 +50,8 @@ type ExtractRequest struct {
 	DefaultDatabase string
 	DefaultSchema   string
 	Sources         []ExtractSource
+	// Tables takes the place of Sources, which is then ignored. Prepare it once to extract many statements from the same sources.
+	Tables *Tables
 }
 
 // ExtractSource is one table the parser may reference; MRN is opaque to the
@@ -79,19 +81,20 @@ func Supported(dialectName string) bool {
 	return ok
 }
 
-// Extract parses req.SQL and returns column edges keyed by source-table MRN.
-// It returns ErrUnsupportedDialect when req.Dialect has no parser and a parse
+// Extract parses in.SQL and returns column edges keyed by source-table MRN.
+// It returns ErrUnsupportedDialect when in.Dialect has no parser and a parse
 // error when the SQL cannot be analyzed; callers typically treat any error as
 // a cue to fall back to table-only lineage.
-func (e *Extractor) Extract(ctx context.Context, req ExtractRequest) (map[string][]pluginsdk.ColumnEdge, error) {
-	if req.SQL == "" {
+func (e *Extractor) Extract(ctx context.Context, in ExtractRequest) (map[string][]pluginsdk.ColumnEdge, error) {
+	if in.SQL == "" {
 		return nil, nil
 	}
-	d, ok := dialect.Lookup(req.Dialect)
+	d, ok := dialect.Lookup(in.Dialect)
 	if !ok {
-		return nil, fmt.Errorf("%w: %q", ErrUnsupportedDialect, req.Dialect)
+		return nil, fmt.Errorf("%w: %q", ErrUnsupportedDialect, in.Dialect)
 	}
 	engine := d.Engine
+	req := narrow(in)
 	if d.SchemaIsDatabase {
 		req = schemaAsDatabase(req)
 	}
@@ -100,6 +103,8 @@ func (e *Extractor) Extract(ctx context.Context, req ExtractRequest) (map[string
 	}
 	req.DefaultDatabase = cmp.Or(req.DefaultDatabase, "marmot")
 	req.DefaultSchema = cmp.Or(req.DefaultSchema, d.DefaultSchema)
+	// The parsers look in public or dbo by themselves, whatever the default.
+	req.mention(req.DefaultDatabase, req.DefaultSchema, "public", "dbo")
 	req = renameReserved(req, d.ReservedDatabases)
 
 	out, err := e.extract(ctx, req, engine)
@@ -111,12 +116,50 @@ func (e *Extractor) Extract(ctx context.Context, req ExtractRequest) (map[string
 	return out, err
 }
 
-func (e *Extractor) extract(ctx context.Context, req ExtractRequest, engine storepb.Engine) (map[string][]pluginsdk.ColumnEdge, error) {
+// request is an ExtractRequest whose Sources are only those its SQL can mean.
+type request struct {
+	ExtractRequest
+	// text is the folded text the sources were looked up in, with every name the parser may take for one left out. It is empty if nothing was looked up.
+	text string
+	// places are those of every source, as a parser asks which databases there are.
+	places []place
+}
 
+// mention adds names to the ones the SQL can mean without writing them.
+func (r *request) mention(names ...string) {
+	if r.text != "" {
+		r.text += "\n" + fold(strings.Join(names, "\n"))
+	}
+}
+
+// databaseNames gives the databases by their folded name, each spelled as the first source that has it does.
+func (r *request) databaseNames() map[string]string {
+	names := map[string]string{}
+	for _, p := range append(slices.Clone(r.places), place{}) {
+		name := cmp.Or(p.database, r.DefaultDatabase)
+		if _, ok := names[fold(name)]; !ok {
+			names[fold(name)] = name
+		}
+	}
+	return names
+}
+
+func narrow(in ExtractRequest) request {
+	tables := in.Tables
+	if tables == nil {
+		tables = PrepareTables(in.Sources)
+	}
+	req := request{ExtractRequest: in, places: tables.places}
+	req.Sources, req.text = tables.namedIn(in.SQL)
+	return req
+}
+
+func (e *Extractor) extract(ctx context.Context, req request, engine storepb.Engine) (map[string][]pluginsdk.ColumnEdge, error) {
 	ctx, cancel := context.WithTimeout(ctx, cmp.Or(e.Timeout, defaultParseTimeout))
 	defer cancel()
 
-	metas, idx := buildDatabaseMetadata(req, engine)
+	databases := req.databaseNames()
+	metas, idx := buildDatabaseMetadata(req, engine, databases)
 
 	gCtx := base.GetQuerySpanContext{
 		GetDatabaseMetadataFunc: func(_ context.Context, _, database string) (string, *model.DatabaseMetadata, error) {
@@ -125,16 +168,12 @@ func (e *Extractor) extract(ctx context.Context, req ExtractRequest, engine stor
 			}
 			// An unknown database is one the plugin did not supply: hand
 			// back an empty one so its references resolve to nothing
-			// rather than failing the whole query.
+			// rather than failing the whole query. So is one without a table the query names.
+			database = cmp.Or(databases[fold(database)], database)
 			return database, newDatabaseMetadata(database, req.DefaultSchema, nil, engine), nil
 		},
 		ListDatabaseNamesFunc: func(context.Context, string) ([]string, error) {
-			names := make([]string, 0, len(metas))
-			for _, m := range metas {
-				names = append(names, m.name)
-			}
-			slices.Sort(names)
-			return names, nil
+			return slices.Sorted(maps.Values(databases)), nil
 		},
 	}
 
@@ -178,11 +217,11 @@ const reservedPrefix = "MARMOT_"
 // name and rewrites the SQL's qualified references to match. It leaves a
 // query alone when it uses the reserved name as a table alias, since the
 // rewrite could not tell the two apart.
-func renameReserved(req ExtractRequest, reserved []string) ExtractRequest {
+func renameReserved(req request, reserved []string) request {
 	for _, name := range reserved {
 		used := strings.EqualFold(req.DefaultDatabase, name)
-		for _, src := range req.Sources {
-			used = used || strings.EqualFold(src.Database, name)
+		for _, p := range req.places {
+			used = used || strings.EqualFold(p.database, name)
 		}
 		if !used || aliasPattern(name).MatchString(req.SQL) {
 			continue
@@ -200,6 +239,13 @@ func renameReserved(req ExtractRequest, reserved []string) ExtractRequest {
 			sources[i] = src
 		}
 		req.Sources = sources
+		req.places = slices.Clone(req.places)
+		for i, p := range req.places {
+			if strings.EqualFold(p.database, name) {
+				req.places[i].database = placeholder
+			}
+		}
+		req.mention(placeholder)
 	}
 	return req
 }
@@ -217,7 +263,7 @@ func aliasPattern(name string) *regexp.Regexp {
 
 // schemaAsDatabase moves each source's Schema up to Database, for engines
 // whose parser has a single level above tables (see Dialect.SchemaIsDatabase).
-func schemaAsDatabase(req ExtractRequest) ExtractRequest {
+func schemaAsDatabase(req request) request {
 	req.DefaultDatabase = cmp.Or(req.DefaultSchema, req.DefaultDatabase)
 	req.DefaultSchema = ""
 	sources := make([]ExtractSource, len(req.Sources))
@@ -227,6 +273,11 @@ func schemaAsDatabase(req ExtractRequest) ExtractRequest {
 		sources[i] = src
 	}
 	req.Sources = sources
+	places := make([]place, len(req.places))
+	for i, p := range req.places {
+		places[i] = place{database: cmp.Or(p.schema, p.database)}
+	}
+	req.places = places
 	return req
 }
 
@@ -243,7 +294,8 @@ type tableKey struct{ database, schema, table string }
 type mrnIndex struct {
 	full        map[tableKey]string
 	schemaTable map[tableKey]string
-	table       map[string][]string
+	// table holds at most two of a name, enough to tell that there is more than one.
+	table map[string][]string
 }
 
 func (x mrnIndex) lookup(database, schema, table string) (string, bool) {
@@ -267,7 +319,7 @@ type databaseMetadata struct {
 // buildDatabaseMetadata translates ExtractRequest.Sources into the storepb
 // shape Bytebase expects, one database at a time, and returns an index used
 // later to attribute derived edges back to a source MRN.
-func buildDatabaseMetadata(req ExtractRequest, engine storepb.Engine) (map[string]databaseMetadata, mrnIndex) {
+func buildDatabaseMetadata(req request, engine storepb.Engine, names map[string]string) (map[string]databaseMetadata, mrnIndex) {
 	type database struct {
 		name    string
 		schemas map[string]map[string]*storepb.TableMetadata
@@ -279,10 +331,20 @@ func buildDatabaseMetadata(req ExtractRequest, engine storepb.Engine) (map[strin
 		dbName := cmp.Or(src.Database, req.DefaultDatabase)
 		db := databases[fold(dbName)]
 		if db == nil {
-			db = &database{name: dbName, schemas: map[string]map[string]*storepb.TableMetadata{}}
+			db = &database{name: names[fold(dbName)], schemas: map[string]map[string]*storepb.TableMetadata{}}
 			databases[fold(dbName)] = db
 		}
 		schemaName := cmp.Or(src.Schema, req.DefaultSchema)
+		idx.full[tableKey{fold(dbName), fold(schemaName), fold(src.Table)}] = src.MRN
+		idx.schemaTable[tableKey{schema: fold(schemaName), table: fold(src.Table)}] = src.MRN
+		if same := idx.table[fold(src.Table)]; len(same) < 2 && !slices.Contains(same, src.MRN) {
+			idx.table[fold(src.Table)] = append(same, src.MRN)
+		}
+
+		// The index knows every table of the name, as one stands for a table that was not given only if no other shares its name, but the parser gets those in a schema the SQL can mean.
+		if !mentions(req.text, dbName) || !mentions(req.text, schemaName) {
+			continue
+		}
 		if db.schemas[schemaName] == nil {
 			db.schemas[schemaName] = map[string]*storepb.TableMetadata{}
 		}
@@ -291,15 +353,9 @@ func buildDatabaseMetadata(req ExtractRequest, engine storepb.Engine) (map[strin
 			cols = append(cols, &storepb.ColumnMetadata{Name: name, Type: src.Columns[name]})
 		}
 		db.schemas[schemaName][src.Table] = &storepb.TableMetadata{Name: src.Table, Columns: cols}
-
-		idx.full[tableKey{fold(dbName), fold(schemaName), fold(src.Table)}] = src.MRN
-		idx.schemaTable[tableKey{schema: fold(schemaName), table: fold(src.Table)}] = src.MRN
-		if !slices.Contains(idx.table[fold(src.Table)], src.MRN) {
-			idx.table[fold(src.Table)] = append(idx.table[fold(src.Table)], src.MRN)
-		}
 	}
 	if databases[fold(req.DefaultDatabase)] == nil {
-		databases[fold(req.DefaultDatabase)] = &database{name: req.DefaultDatabase, schemas: map[string]map[string]*storepb.TableMetadata{}}
+		databases[fold(req.DefaultDatabase)] = &database{name: names[fold(req.DefaultDatabase)], schemas: map[string]map[string]*storepb.TableMetadata{}}
 	}
 
 	out := make(map[string]databaseMetadata, len(databases))
