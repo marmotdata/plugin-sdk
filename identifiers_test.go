@@ -9,21 +9,26 @@ import (
 
 func TestHostIdentifierKeepsTheHostAndThePortAlone(t *testing.T) {
 	for address, want := range map[string]string{
-		"http://u:p@h:3100/x?t=1":                      "h:3100",
-		"u:p@h:3100":                                   "h:3100",
-		"http://loki-gateway.monitoring.svc":           "loki-gateway.monitoring.svc:80",
-		"https://Loki.Example.ORG./path#part":          "loki.example.org:443",
-		"loki.monitoring.svc.cluster.local.:3100":      "loki.monitoring.svc.cluster.local:3100",
-		"http://loki:03100":                            "loki:3100",
-		"http://[2001:DB8::1]:3100/x":                  "[2001:db8::1]:3100",
-		"2001:db8::1":                                  "[2001:db8::1]",
-		"[2001:db8:0:0:0:0:0:1]:80":                    "[2001:db8::1]:80",
-		"http://[::ffff:10.0.0.7]:9090":                "10.0.0.7:9090",
-		"postgres://app:s%40cret@db.example.com/sales": "db.example.com:5432",
-		"db.example.com":                               "db.example.com",
-		"ftp://files.example.com":                      "files.example.com",
-		"http://user:pass:word@h:1":                    "h:1",
-		"http://a@b@h:1":                               "h:1",
+		"http://u:p@h:3100/x?t=1":                       "h:3100",
+		"u:p@h:3100":                                    "h:3100",
+		"http://loki-gateway.monitoring.svc":            "loki-gateway.monitoring.svc:80",
+		"https://Loki.Example.ORG./path#part":           "loki.example.org:443",
+		"loki.monitoring.svc.cluster.local.:3100":       "loki.monitoring.svc.cluster.local:3100",
+		"http://loki:03100":                             "loki:3100",
+		"http://[2001:DB8::1]:3100/x":                   "[2001:db8::1]:3100",
+		"2001:db8::1":                                   "[2001:db8::1]",
+		"[2001:db8:0:0:0:0:0:1]:80":                     "[2001:db8::1]:80",
+		"http://[::ffff:10.0.0.7]:9090":                 "10.0.0.7:9090",
+		"postgres://app:s%40cret@db.example.com/sales":  "db.example.com:5432",
+		"db.example.com":                                "db.example.com",
+		"ftp://files.example.com":                       "files.example.com",
+		"http://user:pass:word@h:1":                     "h:1",
+		"http://a@b@h:1":                                "h:1",
+		"http://token@h:1":                              "h:1",
+		"jdbc:postgresql://h.example.com/db?password=p": "h.example.com:5432",
+		"jdbc:sqlserver://h:1433;user=u;password=p":     "h:1433",
+		"http://h:3100/x;token=p":                       "h:3100",
+		"abfss://raw@store.example.com/x":               "store.example.com",
 	} {
 		got, ok := HostIdentifier(address)
 		assert.True(t, ok, address)
@@ -42,7 +47,7 @@ func TestHostIdentifierLeavesOutWhatIsNoIdentifier(t *testing.T) {
 		"http://0.0.0.0:80", "http://169.254.169.254", "http://[fe80::1]:80", "http://[fe80::1%25eth0]:80", "http://224.0.0.1",
 		"http://host.docker.internal:3100", "http://host.containers.internal", "https://kubernetes.default.svc", "https://kubernetes.default.svc.cluster.local:443", "https://kubernetes",
 		"http://" + strings.Repeat("a.", 127) + "com", "http://" + strings.Repeat("a", 64) + ".com", "http://h/" + strings.Repeat("a", 5000),
-		"h1:9092,h2:9092", `\\server\share`,
+		"h1:9092,h2:9092", "mongodb://u:p@a:1,b:2/db", "http://u:44/p@h", "http://first.last:44/p@h.example.com", "http://first.last:44?p@h", "http://first.last:44#p@h", "http://u:p＠h:3100", "jdbc:oracle:thin:u/p@h:1521:X", "jdbc:sqlserver://h:1433;password=p/x@y", "https://{region}.example.com", "http://h:${port}", "file:///srv/x", "/srv/x", "see http://u:p@h:1 for more", `\\server\share`,
 	} {
 		got, ok := HostIdentifier(address)
 		assert.False(t, ok, address)

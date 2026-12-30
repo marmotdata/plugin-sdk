@@ -91,7 +91,6 @@ var (
 	relations = []Relation{RelationServedBy, RelationWatches, RelationDeployedFrom, RelationRuns, RelationBuiltFrom, RelationReachedAt, RelationSameAs, RelationStoredOn, RelationLinksTo}
 	evidences = []Evidence{EvidenceAddress, EvidenceSetting, EvidenceQuery, EvidenceInventory, EvidenceRecord, EvidenceLabel, EvidenceContents}
 
-	schemePattern   = regexp.MustCompile(`^[a-z][a-z0-9+.-]*$`)
 	hostPattern     = regexp.MustCompile(`^[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)*$`)
 	numericPattern  = regexp.MustCompile(`^([0-9]+|0x[0-9a-f]*)$`)
 	repoPathPattern = regexp.MustCompile(`^[a-z0-9_.~+-]+(/[a-z0-9_.~+-]+)*$`)
@@ -341,36 +340,36 @@ func (r *DiscoveryResult) cleanIdentifiers() {
 	}
 }
 
-// splitAddress takes an address apart without ever giving away what it cuts: it returns no error, since one would quote the text.
+// splitAddress takes an address apart that CleanAddress can read. It is stricter where a wrong host would be a wrong link or a piece of a password: one host of plain ASCII, and no @ anywhere behind it.
 func splitAddress(address string) (scheme, host, port, path string, ok bool) {
 	address = strings.TrimSpace(address)
-	if address == "" || len(address) > maxAddress || strings.ContainsFunc(address, func(r rune) bool {
-		return r > unicode.MaxASCII || r <= ' ' || r == 0x7f || r == '\\'
-	}) {
+	if len(address) > maxAddress {
 		return "", "", "", "", false
 	}
-	rest := address
-	if before, after, found := strings.Cut(address, "://"); found {
-		scheme, rest = strings.ToLower(before), after
-		if !schemePattern.MatchString(scheme) {
-			return "", "", "", "", false
-		}
+	if addr, err := netip.ParseAddr(address); err == nil && addr.Is6() {
+		// Without brackets CleanAddress takes what follows the first colon for a port.
+		address = "[" + address + "]"
 	}
-	authority := rest
-	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
-		authority, path = rest[:end], rest[end:]
-		// An @ this late can mean that the password holds a slash, and what was read as the host is part of it.
-		if strings.Contains(path, "@") {
-			return "", "", "", "", false
-		}
-		path, _, _ = strings.Cut(path, "?")
-		path, _, _ = strings.Cut(path, "#")
+	_, rest, found := strings.Cut(address, "://")
+	if !found {
+		rest = address
 	}
-	authority = authority[strings.LastIndex(authority, "@")+1:]
-	if host, port, ok = splitHost(authority); !ok {
+	if strings.Contains(rest[cutAt(rest, "/?#;"):], "@") {
 		return "", "", "", "", false
 	}
-	return scheme, host, port, path, true
+	rest = CleanAddress(address, true)
+	if rest == "" || strings.ContainsFunc(rest, func(r rune) bool { return r > unicode.MaxASCII }) {
+		return "", "", "", "", false
+	}
+	if before, after, found := strings.Cut(rest, "://"); found {
+		scheme, rest = strings.TrimPrefix(strings.ToLower(before), "jdbc:"), after
+	}
+	end := cutAt(rest, "/")
+	authority := rest[:end]
+	if host, port, ok = splitHost(authority[strings.LastIndex(authority, "@")+1:]); !ok {
+		return "", "", "", "", false
+	}
+	return scheme, host, port, rest[end:], true
 }
 
 func splitHost(authority string) (host, port string, ok bool) {
