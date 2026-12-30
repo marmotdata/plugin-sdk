@@ -27,6 +27,9 @@ type Asset struct {
 	PreviousMRNs []string `json:"previous_mrns,omitempty"`
 	// AttachOnly adds what this plugin says about the asset only when the catalog already holds it under MRN from another source, such as a data contract's owners on a table its own plugin discovered. Marmot skips an attach-only asset it does not hold, or holds only as a lineage stub, rather than creating a stand-in, reports it as skipped and attaches it on a later run once the asset exists; an attach-only asset never moves an asset from PreviousMRNs.
 	AttachOnly bool `json:"attach_only,omitempty"`
+	// AnswersTo are the exact names and addresses this asset is reached or named by, and PointsAt those of other things that it names, whichever system they are in. Marmot links two assets where exactly one answers to what the other points at, and the plugins need to know nothing of each other. A Marmot that predates these fields ignores them.
+	AnswersTo []Identifier `json:"answers_to,omitempty"`
+	PointsAt  []Pointer    `json:"points_at,omitempty"`
 }
 
 // AssetSource records which source contributed an asset's properties.

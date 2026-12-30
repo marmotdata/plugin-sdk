@@ -20,6 +20,8 @@ type DiscoveryResult struct {
 	// connected to belong to, so another plugin that only knows a host, such
 	// as a Kafka Connect sink, lands its lineage on the right system.
 	ZoneBindings []ZoneBinding `json:"zone_bindings,omitempty"`
+	// ReachedAt are the hosts this run reached its source at: the name in the settings and the address the connection went to. Marmot works out from them where the source itself runs, such as in which cluster, which it has to know before it follows a pointer that means something there only.
+	ReachedAt []Identifier `json:"reached_at,omitempty"`
 	// NotRead names the parts of the source this run could not read, such as a machine that is off. Marmot removes what a successful run no longer sends, so for each part named here it keeps what earlier runs sent and shows the run as succeeded with a warning. Leave the assets of an unread part out of Assets: what is sent counts as read. Return an error instead when nothing could be read. On a Marmot that predates this field the SDK turns the result into an error, so the run fails and nothing is removed.
 	NotRead []NotRead `json:"not_read,omitempty"`
 }

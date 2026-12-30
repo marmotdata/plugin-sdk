@@ -142,6 +142,7 @@ func (s *grpcServer) Discover(ctx context.Context, req *proto.DiscoverRequest) (
 	if err := checkNotRead(result, req.AcceptsNotRead); err != nil {
 		return nil, err
 	}
+	result.cleanIdentifiers()
 
 	data, err := json.Marshal(result)
 	if err != nil {

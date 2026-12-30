@@ -21,6 +21,10 @@ type Config struct {
 	// NotRead are parts the plugin says it could not read, and Nothing leaves everything else out of the result.
 	NotRead []pluginsdk.NotRead `json:"not_read"`
 	Nothing bool                `json:"nothing"`
+	// AnswersTo, PointsAt and ReachedAt are sent as they are given.
+	AnswersTo []pluginsdk.Identifier `json:"answers_to"`
+	PointsAt  []pluginsdk.Pointer    `json:"points_at"`
+	ReachedAt []pluginsdk.Identifier `json:"reached_at"`
 }
 
 type Source struct {
@@ -62,7 +66,10 @@ func (s *Source) Discover(ctx context.Context, _ pluginsdk.RawConfig) (*pluginsd
 				"accepts_not_read": pluginsdk.AcceptsNotRead(ctx),
 			},
 			AttachOnly: s.config.AttachOnly,
+			AnswersTo:  s.config.AnswersTo,
+			PointsAt:   s.config.PointsAt,
 		}},
+		ReachedAt: s.config.ReachedAt,
 		GlossaryTerms: []pluginsdk.GlossaryTerm{{
 			Name:         "Gross revenue",
 			Definition:   "Revenue before deductions.",
